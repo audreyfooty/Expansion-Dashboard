@@ -543,6 +543,8 @@ const MARKETS = ["Miami", "NJ", "Westchester", "DFW", "Tampa Bay", "Denver", "Au
 
 const state = {
   leagues: [],
+  upcomingLeagues: [], // Market Host only: [{ id, name, market, startDate, teams, freeAgents }]
+  upcomingLoaded: false,
   todos: [],
   milestones: [],
   role: "CC",
@@ -759,16 +761,46 @@ function populateMarketSelect() {
   sel.value = "Tampa Bay";
 }
 
+// Market Host only: next season's leagues (registration open, season not
+// started) with team / free-agent counts, from the Worker's /upcoming-leagues.
+// Fetched once, on first Market Host use. Best-effort — a failure just means
+// the dropdown has no "Upcoming" group. Never called for Culture Captains.
+async function ensureUpcomingLeagues() {
+  if (state.upcomingLoaded) return;
+  state.upcomingLoaded = true;
+  try {
+    const data = await apiGet("/upcoming-leagues");
+    state.upcomingLeagues = data.leagues || [];
+  } catch (e) {
+    state.upcomingLeagues = [];
+  }
+  populateLeagues();
+}
+
+function upcomingCountsText(u) {
+  const teams = u.teams || 0, fas = u.freeAgents || 0;
+  return `${teams} team${teams === 1 ? "" : "s"} · ${fas} free agent${fas === 1 ? "" : "s"}`;
+}
+
 function populateLeagues() {
   const market = currentMarket();
   const sel = document.getElementById("leagueSelect");
+  const previous = sel.value; // keep the host's selection if this re-runs after the upcoming list loads
   const leagues = state.leagues.filter(l => l.market === market);
-  if (leagues.length === 0) {
+  const upcoming = state.role === "MH" ? state.upcomingLeagues.filter(u => u.market === market) : [];
+  if (state.role === "MH") ensureUpcomingLeagues();
+  if (leagues.length === 0 && upcoming.length === 0) {
     sel.innerHTML = `<option value="">No leagues on file for ${market}</option>`;
     return;
   }
   sel.innerHTML = `<option value="">Whole market (no specific league)</option>` +
-    leagues.map(l => `<option value="${l.id}">${l.name}</option>`).join("");
+    leagues.map(l => `<option value="${l.id}">${l.name}</option>`).join("") +
+    (upcoming.length
+      ? `<optgroup label="Upcoming (registration open)">` +
+        upcoming.map(u => `<option value="up:${u.id}">${escapeHtml(u.name)} — ${upcomingCountsText(u)}</option>`).join("") +
+        `</optgroup>`
+      : "");
+  if (previous && Array.from(sel.options).some(o => o.value === previous)) sel.value = previous;
 }
 
 function renderLeagueSwitcher() {
@@ -794,6 +826,31 @@ function onCaptainLeagueSwitch() {
 function renderStatus() {
   const market = currentMarket();
   const leagueId = document.getElementById("leagueSelect").value;
+
+  // Market Host picked an UPCOMING league: show its counts, but treat it as "no
+  // resolved league" so nothing that needs a started season (tasks, schedule,
+  // clock in/out, date-based status) tries to use it.
+  if (state.role === "MH" && leagueId.startsWith("up:")) {
+    const u = state.upcomingLeagues.find(x => "up:" + x.id === leagueId);
+    if (u) {
+      state.resolvedLeagueName = null;
+      document.getElementById("leagueLabel").textContent = u.name;
+      document.getElementById("startDateLine").textContent =
+        `Upcoming — ${upcomingCountsText(u)} signed up so far` + (u.startDate ? ` · Season start: ${u.startDate}` : "");
+      const upPill = document.getElementById("periodPill");
+      upPill.textContent = "Upcoming";
+      upPill.className = "period-pill";
+      document.getElementById("scheduleToggle").style.display = "none";
+      document.getElementById("schedulePanel").style.display = "none";
+      state.scheduleOpen = false;
+      state.scheduleLeagueName = null; // so picking a real league again resets the schedule panel cleanly
+      document.getElementById("scheduleToggle").textContent = "Schedule";
+      document.getElementById("scheduleToggle").disabled = false;
+      renderMilestones(market, null);
+      return;
+    }
+  }
+
   let league = state.leagues.find(l => l.id === leagueId);
 
   // If a signed-in captain has league(s) on file and hasn't picked one manually
@@ -887,11 +944,14 @@ function buildTodoRow(t, onCheckFn, opts) {
   // log a Yes/No/Hesitant response, which just records data without
   // completing or hiding the task.
   const isOutreach = t.kind === "Outreach";
+  // Culture Captains see plain-text to-do titles (no Asana link) — they don't
+  // work in Asana. Market Hosts and the admin view keep the clickable link.
+  const showAsanaLink = !(state.role === "CC" && !state.isAdmin);
   row.innerHTML = `
     <div class="todo-row">
       <div class="todo-main">
         ${isOutreach ? "" : `<input type="checkbox" class="todo-check" />`}
-        <span class="todo-title">${t.url ? `<a href="${t.url}" target="_blank">${escapeHtml(t.title)}</a>` : escapeHtml(t.title)}</span>
+        <span class="todo-title">${t.url && showAsanaLink ? `<a href="${t.url}" target="_blank">${escapeHtml(t.title)}</a>` : escapeHtml(t.title)}</span>
       </div>
       ${isOutreach
         ? `<button type="button" class="outreach-log-btn">Log response</button>`
