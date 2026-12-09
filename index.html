@@ -97,6 +97,28 @@
   section.card li { margin-bottom: 6px; line-height: 1.45; font-size: 14.5px; }
   section.card p { line-height: 1.5; font-size: 14.5px; margin: 0 0 8px; }
 
+  /* Market Host league detail */
+  .ld-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 18px; margin-bottom: 6px; }
+  .ld-grid div { font-size: 14px; line-height: 1.4; }
+  .ld-grid .k { display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; }
+  .ld-sub { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: #6b7280; margin: 18px 0 8px; }
+  .ld-note { font-size: 13.5px; color: #4b5563; white-space: pre-wrap; margin-top: 6px; }
+  .ld-team { margin-bottom: 8px; }
+  .ld-team-btn { all: unset; display: block; width: 100%; cursor: pointer; }
+  .ld-team-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 3px; }
+  .ld-team-top .nm { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .ld-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); display: inline-block; flex: none; }
+  .ld-bar { position: relative; height: 16px; background: #eef0f3; border-radius: 8px; overflow: hidden; }
+  .ld-bar .fill { height: 100%; border-radius: 8px; background: #2f855a; }
+  .ld-bar .fill.low { background: #d69e2e; }
+  .ld-bar .fill.none { background: #c53030; }
+  .ld-bar .min { position: absolute; top: 0; bottom: 0; width: 2px; background: #1f2937; opacity: .55; }
+  .ld-roster { display: none; margin: 8px 0 4px 6px; padding: 8px 10px; background: #f8fafc; border-radius: 8px; font-size: 13.5px; }
+  .ld-team.open .ld-roster { display: block; }
+  .ld-roster table { width: 100%; border-collapse: collapse; }
+  .ld-roster td, .ld-roster th { text-align: left; padding: 3px 6px 3px 0; font-size: 13.5px; }
+  .ld-legend { font-size: 12px; color: #6b7280; margin: 4px 0 10px; }
+
   .todo-item {
     padding: 10px 0;
     border-bottom: 1px solid var(--border);
@@ -362,6 +384,9 @@
       <div id="outreachList" class="empty">Loading…</div>
     </section>
 
+    <!-- Market Host only: shown when a specific (current or upcoming) league is picked. -->
+    <section class="card" id="leagueDetailSection" style="display:none;"></section>
+
     <section class="card" id="resourcesSection" style="display:none;">
       <h2>Resources</h2>
       <div class="resource-btn-row" id="resourceBtnRowTop">
@@ -403,7 +428,7 @@
 
     <section class="card" id="roleContent"></section>
 
-    <section class="card">
+    <section class="card" id="routingCard">
       <h2>Route Questions Related To...</h2>
       <table class="routing">
         <tr><th>Situation</th><th>Where it goes</th></tr>
@@ -544,6 +569,8 @@ const MARKETS = ["Miami", "NJ", "Westchester", "DFW", "Tampa Bay", "Denver", "Au
 const state = {
   leagues: [],
   upcomingLeagues: [], // Market Host only: [{ id, name, market, startDate, teams, freeAgents }]
+  sessionToken: null,     // signed token from /auth/verify, sent to the Market Host league-detail route
+  leagueDetailCache: {},  // league name -> detail response
   upcomingLoaded: false,  // fetch started
   upcomingFetched: false, // fetch finished (success or failure)
   currentLeagueNames: null, // [{ name, market }] in-progress leagues, or null if unavailable
@@ -1959,6 +1986,127 @@ function renderRoleContent() {
   }
 }
 
+/* ---------------- Market Host: league detail ---------------- */
+
+// Once a Market Host picks a specific league (current or upcoming), hide the
+// generic sections below Your To-Dos and show that league's own detail instead.
+// "Whole market" and Culture Captains are untouched. Runs last in refreshAll()
+// so it overrides whatever the other render functions just decided to show.
+function applyLeagueFocus() {
+  const box = document.getElementById("leagueDetailSection");
+  const sel = document.getElementById("leagueSelect");
+  const focused = state.role === "MH" && !state.isAdmin && sel && sel.value !== "";
+  ["outreachSection", "resourcesSection", "handbookSection", "milestoneSection", "roleContent", "routingCard"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && focused) el.style.display = "none";
+  });
+  if (!focused) {
+    box.style.display = "none";
+    // These two aren't redrawn by any other render function, so bring them back
+    // when the host returns to "Whole market" (the rest are re-shown by their own renderers).
+    ["handbookSection", "routingCard"].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = ""; });
+    return;
+  }
+  let name = null;
+  if (sel.value.startsWith("up:")) {
+    const u = state.upcomingLeagues.find(x => "up:" + x.id === sel.value);
+    name = u ? u.name : null;
+  } else {
+    const l = state.leagues.find(x => x.id === sel.value);
+    name = l ? l.name : null;
+  }
+  if (!name) { box.style.display = "none"; return; }
+  box.style.display = "block";
+  if (state.leagueDetailCache[name]) { renderLeagueDetail(box, state.leagueDetailCache[name]); return; }
+  box.innerHTML = `<h2>League details</h2><div class="empty">Loading league details…</div>`;
+  loadLeagueDetail(name, box);
+}
+
+async function loadLeagueDetail(name, box) {
+  try {
+    if (!state.sessionToken) throw new Error("Please sign out and sign back in to view league details.");
+    const res = await fetch(CONFIG.PROXY_URL + "/host/league-detail?league=" + encodeURIComponent(name), {
+      headers: { Authorization: "Bearer " + state.sessionToken },
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || "Couldn't load league details.");
+    state.leagueDetailCache[name] = data;
+    // Only paint if this league is still the one selected (host may have switched while loading).
+    const sel = document.getElementById("leagueSelect");
+    const cur = sel.value.startsWith("up:")
+      ? (state.upcomingLeagues.find(x => "up:" + x.id === sel.value) || {}).name
+      : (state.leagues.find(x => x.id === sel.value) || {}).name;
+    if (cur === name) renderLeagueDetail(box, data);
+  } catch (e) {
+    box.innerHTML = `<h2>League details</h2><div class="signin-error">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function ldRow(label, value) {
+  return value ? `<div><span class="k">${label}</span>${escapeHtml(String(value))}</div>` : "";
+}
+
+function ldTeamBar(t, upcoming) {
+  const target = t.rosterSize || Math.max(t.players, t.minRoster || 0, 1);
+  const pct = Math.min(100, Math.round((t.players / target) * 100));
+  const cls = t.minRoster && t.players < t.minRoster ? (t.players === 0 ? "none" : "low") : "";
+  const minPct = t.minRoster ? Math.min(100, Math.round((t.minRoster / target) * 100)) : null;
+  const swatch = t.hex ? `<span class="ld-swatch" style="background:${escapeHtml(t.hex)}" title="${escapeHtml(t.color || "")}"></span>` : "";
+  const colorTxt = t.color ? ` · ${escapeHtml(t.color)}` : "";
+  const meta = `${t.players}${t.rosterSize ? "/" + t.rosterSize : ""}${t.minRoster ? " (min " + t.minRoster + ")" : ""} · ${t.women} women`;
+  const rows = t.roster.length
+    ? `<table><tr><th>First</th><th>Last</th><th>Gender</th><th></th></tr>` +
+      t.roster.map(p => `<tr><td>${escapeHtml(p.first)}</td><td>${escapeHtml(p.last)}</td><td>${escapeHtml(p.gender)}</td><td>${String(p.role).toUpperCase() === "CAPTAIN" ? "Captain" : ""}</td></tr>`).join("") + `</table>`
+    : `<span class="muted">No roster on file yet.</span>`;
+  return `<div class="ld-team">
+    <button class="ld-team-btn" type="button">
+      <div class="ld-team-top"><span class="nm">${swatch}${escapeHtml(t.name)}${t.isFA ? " (FA team)" : ""}<span class="muted" style="font-weight:400">${colorTxt}</span></span><span>${meta}</span></div>
+      <div class="ld-bar"><div class="fill ${cls}" style="width:${pct}%"></div>${minPct !== null ? `<div class="min" style="left:${minPct}%"></div>` : ""}</div>
+    </button>
+    <div class="ld-roster">${rows}</div>
+  </div>`;
+}
+
+function renderLeagueDetail(box, d) {
+  const L = d.league, P = d.permit, upcoming = d.kind === "upcoming";
+  const teamsReal = d.teams.filter(t => !t.isFA);
+  const capacity = L.maxTeams
+    ? `<div style="margin:6px 0 10px"><div class="ld-team-top"><span class="nm">Teams signed up</span><span>${teamsReal.length} of ${L.maxTeams} possible</span></div><div class="ld-bar"><div class="fill ${teamsReal.length === 0 ? "none" : ""}" style="width:${Math.min(100, Math.round(teamsReal.length / L.maxTeams * 100))}%"></div></div></div>`
+    : "";
+  const codes = d.codes.length
+    ? `<div class="ld-sub">Discount codes</div><div class="ld-grid">${d.codes.map(c => ldRow(c.label, c.code)).join("")}</div>` : "";
+  const c = P.contact;
+  const contact = c ? `<div><span class="k">Field contact</span>${escapeHtml([c.name, c.email, c.phone].filter(Boolean).join(" · "))}</div>` : "";
+  const permitRows = [ldRow("Permit status", P.status), ldRow("Held by", P.heldBy),
+    ldRow("Permit dates", [P.fieldStart, P.fieldEnd].filter(Boolean).join(" to ")), ldRow("Weeks", P.weeks), ldRow("Permit ID", P.permitId && P.permitId !== "N/A" ? P.permitId : ""),
+    ldRow("Footwear", P.footwear),
+    P.cost != null ? ldRow("Permit cost", "$" + Number(P.cost).toLocaleString() + (P.costIsEstimate ? " (estimate)" : "") + (P.paid ? " · paid" : "")) : "",
+    contact,
+    P.link ? `<div><span class="k">Permit</span><a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Open permit</a></div>` : ""].join("");
+  const fa = d.freeAgents.length
+    ? `<div class="ld-team"><button class="ld-team-btn" type="button"><div class="ld-team-top"><span class="nm">Free agents (not on a team yet)</span><span>${d.freeAgents.length} players · ${d.freeAgents.filter(p => /^f/i.test(p.gender)).length} women</span></div><div class="ld-bar"><div class="fill" style="width:100%;opacity:.35"></div></div></button><div class="ld-roster"><table><tr><th>First</th><th>Last</th><th>Gender</th></tr>${d.freeAgents.map(p => `<tr><td>${escapeHtml(p.first)}</td><td>${escapeHtml(p.last)}</td><td>${escapeHtml(p.gender)}</td></tr>`).join("")}</table></div></div>` : "";
+  box.innerHTML = `
+    <h2>${upcoming ? "Upcoming league overview" : "League details"}</h2>
+    <div class="ld-grid">
+      ${ldRow("Field", L.field)}${ldRow("Neighborhood", L.neighborhood)}${ldRow("Day", L.day)}${ldRow("Time", L.timeSlot || L.gameTime)}
+      ${ldRow("Format", [L.format, L.division].filter(Boolean).join(" · "))}${ldRow("Culture Captain", d.cultureCaptain)}
+      ${ldRow("Season start", L.startDate)}${ldRow("Playoffs start", L.playoffStart && L.playoffStart !== "N/A" ? L.playoffStart : "")}${ldRow("Championship", L.championship && L.championship !== "N/A" ? L.championship : "")}
+      ${upcoming ? ldRow("Registration ends", L.registrationEnd) : ""}
+    </div>
+    ${L.regLink ? `<div style="margin-top:6px"><a href="${escapeHtml(L.regLink)}" target="_blank" rel="noopener">Registration page</a></div>` : ""}
+    <div class="ld-sub">Permit &amp; field</div>
+    <div class="ld-grid">${permitRows || '<div class="muted">No permit info on file.</div>'}</div>
+    ${P.notes ? `<div class="ld-note">${escapeHtml(P.notes)}</div>` : ""}
+    ${codes}
+    <div class="ld-sub">${upcoming ? "Registration so far" : "Teams"}</div>
+    ${upcoming ? capacity : ""}
+    <div class="ld-legend">Bar = players signed up vs. roster size · dark tick = minimum roster · click a team to see its players</div>
+    ${d.teams.length ? d.teams.map(t => ldTeamBar(t, upcoming)).join("") : '<div class="muted">No teams yet.</div>'}
+    ${fa}
+    ${d.warnings && d.warnings.length ? `<p class="muted" style="margin-top:10px">${d.warnings.map(escapeHtml).join(" · ")}</p>` : ""}`;
+  box.querySelectorAll(".ld-team-btn").forEach(b => b.addEventListener("click", () => b.parentElement.classList.toggle("open")));
+}
+
 function refreshAll() {
   renderRoleContent();
   renderLeagueSwitcher();
@@ -1966,6 +2114,7 @@ function refreshAll() {
   renderTodos();
   renderResources();
   renderClockSection();
+  applyLeagueFocus();
 }
 
 /* ---------------- Sign-in flow (Culture Captain) ---------------- */
@@ -2024,6 +2173,8 @@ async function attemptSignin() {
     state.captainLeagues = parseCaptainLeagues(data.captain.league);
     state.activeLeague = state.captainLeagues[0] || null;
     localStorage.setItem("footy_cc_captain", JSON.stringify(data.captain));
+    state.sessionToken = data.token || null;
+    if (data.token) localStorage.setItem("footy_cc_token", data.token); else localStorage.removeItem("footy_cc_token");
     if (state.activeLeague) localStorage.setItem("footy_cc_active_league", state.activeLeague);
     else localStorage.removeItem("footy_cc_active_league"); // clear any stale value from a previous captain
     document.getElementById("signedInBar").style.display = "flex";
@@ -2079,6 +2230,9 @@ async function signOut() {
   state.adminAttendanceRecordId = null;
   state.adminUnableSubmitted = false;
   localStorage.removeItem("footy_cc_captain");
+  localStorage.removeItem("footy_cc_token");
+  state.sessionToken = null;
+  state.leagueDetailCache = {};
   localStorage.removeItem("footy_cc_attendance");
   localStorage.removeItem("footy_cc_active_league");
   document.getElementById("roleDescPanel").style.display = "none";
@@ -2178,6 +2332,7 @@ async function init() {
 
   // Restore a signed-in captain / open shift across page reloads (this is a real
   // externally-hosted static page, not an in-conversation preview, so localStorage is fine here).
+  state.sessionToken = localStorage.getItem("footy_cc_token");
   const savedCaptain = localStorage.getItem("footy_cc_captain");
   const savedAttendance = localStorage.getItem("footy_cc_attendance");
   const savedActiveLeague = localStorage.getItem("footy_cc_active_league");
