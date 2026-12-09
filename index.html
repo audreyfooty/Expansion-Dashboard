@@ -110,6 +110,18 @@
   .ld-swatch { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); display: inline-block; flex: none; }
   .ld-bar { position: relative; height: 16px; background: #eef0f3; border-radius: 8px; overflow: hidden; }
   .ld-bar .fill { height: 100%; border-radius: 8px; background: #2f855a; }
+  .ld-bar.split { display: flex; }
+  .ld-bar .seg { height: 100%; }
+  .ld-bar .seg.m { background: #4a7fc1; }
+  .ld-bar .seg.w { background: #e0679a; }
+  .ld-key { display: inline-flex; align-items: center; gap: 5px; margin-right: 12px; }
+  .ld-key i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+  .ld-short { color: #b7791f; font-weight: 600; }
+  .ld-h { font-size: 20px; font-weight: 800; color: #111827; margin: 26px 0 10px; letter-spacing: -.01em; }
+  .ld-grp { font-size: 13px; font-weight: 700; color: #6b7280; margin: 14px 0 6px; }
+  #leagueDetailSection h2, #marketRegSection h2 { font-size: 22px; font-weight: 800; }
+  .mr-row { cursor: pointer; margin-bottom: 12px; }
+  .mr-row:hover .nm { text-decoration: underline; }
   .ld-bar .fill.low { background: #d69e2e; }
   .ld-bar .fill.none { background: #c53030; }
   .ld-bar .min { position: absolute; top: 0; bottom: 0; width: 2px; background: #1f2937; opacity: .55; }
@@ -378,6 +390,9 @@
       <h2>Your To-Dos</h2>
       <div id="todoList" class="empty">Loading tasks from Asana…</div>
     </section>
+
+    <!-- Market Host, whole-market view only: Teams Signed Up bars for every league still open for registration. -->
+    <section class="card" id="marketRegSection" style="display:none;"></section>
 
     <section class="card" id="outreachSection" style="display:none;">
       <h2>Outreach Tasks</h2>
@@ -808,6 +823,7 @@ async function ensureUpcomingLeagues() {
   }
   state.upcomingFetched = true;
   populateLeagues();
+  applyLeagueFocus();
 }
 
 function upcomingCountsText(u) {
@@ -1996,10 +2012,11 @@ function applyLeagueFocus() {
   const box = document.getElementById("leagueDetailSection");
   const sel = document.getElementById("leagueSelect");
   const focused = state.role === "MH" && !state.isAdmin && sel && sel.value !== "";
-  ["outreachSection", "resourcesSection", "handbookSection", "milestoneSection", "roleContent", "routingCard"].forEach(id => {
+  ["outreachSection", "resourcesSection", "handbookSection", "milestoneSection", "roleContent", "routingCard", "marketRegSection"].forEach(id => {
     const el = document.getElementById(id);
     if (el && focused) el.style.display = "none";
   });
+  if (!focused) renderMarketRegistration();
   if (!focused) {
     box.style.display = "none";
     // These two aren't redrawn by any other render function, so bring them back
@@ -2046,36 +2063,54 @@ function ldRow(label, value) {
   return value ? `<div><span class="k">${label}</span>${escapeHtml(String(value))}</div>` : "";
 }
 
-function ldTeamBar(t, upcoming) {
+const isWoman = (g) => /^f/i.test(g || "");
+const womenWord = (n) => `${n} ${n === 1 ? "woman" : "women"}`;
+
+// Stacked bar: men (blue) + women (pink), scaled to the roster size, with a tick at the minimum roster.
+function ldSplitBar(men, women, target, minRoster) {
+  const t = Math.max(target, men + women, 1);
+  const mw = (men / t) * 100, ww = (women / t) * 100;
+  const minPct = minRoster ? Math.min(100, (minRoster / t) * 100) : null;
+  return `<div class="ld-bar split"><div class="seg m" style="width:${mw}%"></div><div class="seg w" style="width:${ww}%"></div>${minPct !== null ? `<div class="min" style="left:${minPct}%"></div>` : ""}</div>`;
+}
+
+function ldTeamBar(t) {
   const target = t.rosterSize || Math.max(t.players, t.minRoster || 0, 1);
-  const pct = Math.min(100, Math.round((t.players / target) * 100));
-  const cls = t.minRoster && t.players < t.minRoster ? (t.players === 0 ? "none" : "low") : "";
-  const minPct = t.minRoster ? Math.min(100, Math.round((t.minRoster / target) * 100)) : null;
+  const men = Math.max(0, t.players - t.women);
+  const short = t.minRoster && t.players < t.minRoster;
   const swatch = t.hex ? `<span class="ld-swatch" style="background:${escapeHtml(t.hex)}" title="${escapeHtml(t.color || "")}"></span>` : "";
   const colorTxt = t.color ? ` · ${escapeHtml(t.color)}` : "";
-  const meta = `${t.players}${t.rosterSize ? "/" + t.rosterSize : ""}${t.minRoster ? " (min " + t.minRoster + ")" : ""} · ${t.women} ${t.women === 1 ? "woman" : "women"}`;
+  const meta = `<span class="${short ? "ld-short" : ""}">${t.players}${t.rosterSize ? "/" + t.rosterSize : ""}${t.minRoster ? " (min " + t.minRoster + ")" : ""}</span> · ${womenWord(t.women)}`;
   const rows = t.roster.length
     ? `<table><tr><th>First</th><th>Last</th><th>Gender</th><th></th></tr>` +
       t.roster.map(p => `<tr><td>${escapeHtml(p.first)}</td><td>${escapeHtml(p.last)}</td><td>${escapeHtml(p.gender)}</td><td>${String(p.role).toUpperCase() === "CAPTAIN" ? "Captain" : ""}</td></tr>`).join("") + `</table>`
     : `<span class="muted">No roster on file yet.</span>`;
   return `<div class="ld-team">
     <button class="ld-team-btn" type="button">
-      <div class="ld-team-top"><span class="nm">${swatch}${escapeHtml(t.name)}${t.isFA ? " (FA team)" : ""}<span class="muted" style="font-weight:400">${colorTxt}</span></span><span>${meta}</span></div>
-      <div class="ld-bar"><div class="fill ${cls}" style="width:${pct}%"></div>${minPct !== null ? `<div class="min" style="left:${minPct}%"></div>` : ""}</div>
+      <div class="ld-team-top"><span class="nm">${swatch}${escapeHtml(t.name)}<span class="muted" style="font-weight:400">${colorTxt}</span></span><span>${meta}</span></div>
+      ${ldSplitBar(men, t.women, target, t.minRoster)}
     </button>
     <div class="ld-roster">${rows}</div>
   </div>`;
 }
 
+function ldFreeAgentBar(list) {
+  const women = list.filter(p => isWoman(p.gender)).length, men = list.length - women;
+  const rows = `<table><tr><th>First</th><th>Last</th><th>Gender</th></tr>${list.map(p => `<tr><td>${escapeHtml(p.first)}</td><td>${escapeHtml(p.last)}</td><td>${escapeHtml(p.gender)}</td></tr>`).join("")}</table>`;
+  return `<div class="ld-team"><button class="ld-team-btn" type="button">
+    <div class="ld-team-top"><span class="nm">Free agents not on a team yet</span><span>${list.length} ${list.length === 1 ? "player" : "players"} · ${womenWord(women)}</span></div>
+    ${ldSplitBar(men, women, list.length, null)}
+  </button><div class="ld-roster">${rows}</div></div>`;
+}
+
 function renderLeagueDetail(box, d) {
   const L = d.league, P = d.permit, upcoming = d.kind === "upcoming";
-  const teamsReal = d.teams; // FA teams take a slot too — same count LeagueApps shows
-  const faTeamCount = d.teams.filter(t => t.isFA).length;
+  const faTeams = d.teams.filter(t => t.isFA), fullTeams = d.teams.filter(t => !t.isFA);
   const capacity = L.maxTeams
-    ? `<div style="margin:6px 0 10px"><div class="ld-team-top"><span class="nm">Teams signed up</span><span>${teamsReal.length} of ${L.maxTeams} possible${faTeamCount ? " (incl. " + faTeamCount + " free-agent team" + (faTeamCount === 1 ? "" : "s") + ")" : ""}</span></div><div class="ld-bar"><div class="fill ${teamsReal.length === 0 ? "none" : ""}" style="width:${Math.min(100, Math.round(teamsReal.length / L.maxTeams * 100))}%"></div></div></div>`
+    ? `<div style="margin:6px 0 4px"><div class="ld-team-top"><span class="nm">Teams signed up</span><span>${d.teams.length} of ${L.maxTeams} possible${faTeams.length ? " (incl. " + faTeams.length + " free-agent team" + (faTeams.length === 1 ? "" : "s") + ")" : ""}</span></div><div class="ld-bar"><div class="fill" style="width:${Math.min(100, Math.round(d.teams.length / L.maxTeams * 100))}%"></div></div></div>`
     : "";
-  const codes = d.codes.length
-    ? `<div class="ld-sub">Discount codes</div><div class="ld-grid">${d.codes.map(c => ldRow(c.label, c.code)).join("")}</div>` : "";
+  const codes = upcoming && d.codes.length
+    ? `<div class="ld-h">Discount codes</div><div class="ld-grid">${d.codes.map(c => ldRow(c.label, c.code)).join("")}</div>` : "";
   const c = P.contact;
   const contact = c ? `<div><span class="k">Field contact</span>${escapeHtml([c.name, c.email, c.phone].filter(Boolean).join(" · "))}</div>` : "";
   const permitRows = [ldRow("Permit status", P.status), ldRow("Held by", P.heldBy),
@@ -2084,8 +2119,9 @@ function renderLeagueDetail(box, d) {
     P.cost != null ? ldRow("Permit cost", "$" + Number(P.cost).toLocaleString() + (P.costIsEstimate ? " (estimate)" : "") + (P.paid ? " · paid" : "")) : "",
     contact,
     P.link ? `<div><span class="k">Permit</span><a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Open permit</a></div>` : ""].join("");
-  const fa = d.freeAgents.length
-    ? `<div class="ld-team"><button class="ld-team-btn" type="button"><div class="ld-team-top"><span class="nm">Free agents (not on a team yet)</span><span>${d.freeAgents.length} players · ${d.freeAgents.filter(p => /^f/i.test(p.gender)).length} women</span></div><div class="ld-bar"><div class="fill" style="width:100%;opacity:.35"></div></div></button><div class="ld-roster"><table><tr><th>First</th><th>Last</th><th>Gender</th></tr>${d.freeAgents.map(p => `<tr><td>${escapeHtml(p.first)}</td><td>${escapeHtml(p.last)}</td><td>${escapeHtml(p.gender)}</td></tr>`).join("")}</table></div></div>` : "";
+  const faGroup = (d.freeAgents.length || faTeams.length)
+    ? `<div class="ld-grp">Free agent teams</div>${d.freeAgents.length ? ldFreeAgentBar(d.freeAgents) : ""}${faTeams.map(ldTeamBar).join("")}` : "";
+  const fullGroup = fullTeams.length ? `<div class="ld-grp">Full teams</div>${fullTeams.map(ldTeamBar).join("")}` : "";
   box.innerHTML = `
     <h2>${upcoming ? "Upcoming league overview" : "League details"}</h2>
     <div class="ld-grid">
@@ -2095,17 +2131,37 @@ function renderLeagueDetail(box, d) {
       ${upcoming ? ldRow("Registration ends", L.registrationEnd) : ""}
     </div>
     ${L.regLink ? `<div style="margin-top:6px"><a href="${escapeHtml(L.regLink)}" target="_blank" rel="noopener">Registration page</a></div>` : ""}
-    <div class="ld-sub">Permit &amp; field</div>
+    <div class="ld-h">${upcoming ? "Registration so far" : "Teams"}</div>
+    ${upcoming ? capacity : ""}
+    <div class="ld-legend"><span class="ld-key"><i style="background:#4a7fc1"></i>Men</span><span class="ld-key"><i style="background:#e0679a"></i>Women</span> Bar = players vs. roster size · dark tick = minimum roster · click a team to see its players</div>
+    ${d.teams.length || d.freeAgents.length ? faGroup + fullGroup : '<div class="muted">No teams yet.</div>'}
+    <div class="ld-h">Permit &amp; field</div>
     <div class="ld-grid">${permitRows || '<div class="muted">No permit info on file.</div>'}</div>
     ${P.notes ? `<div class="ld-note">${escapeHtml(P.notes)}</div>` : ""}
     ${codes}
-    <div class="ld-sub">${upcoming ? "Registration so far" : "Teams"}</div>
-    ${upcoming ? capacity : ""}
-    <div class="ld-legend">Bar = players signed up vs. roster size · dark tick = minimum roster · click a team to see its players</div>
-    ${d.teams.length ? d.teams.map(t => ldTeamBar(t, upcoming)).join("") : '<div class="muted">No teams yet.</div>'}
-    ${fa}
-    ${d.warnings && d.warnings.length ? `<p class="muted" style="margin-top:10px">${d.warnings.map(escapeHtml).join(" · ")}</p>` : ""}`;
+    ${d.warnings && d.warnings.length ? `<p class="muted" style="margin-top:14px">${d.warnings.map(escapeHtml).join(" · ")}</p>` : ""}`;
   box.querySelectorAll(".ld-team-btn").forEach(b => b.addEventListener("click", () => b.parentElement.classList.toggle("open")));
+}
+
+// Market Host, "Whole market" view: Teams Signed Up bars for every league still open for
+// registration (upcoming, not cancelled). Hidden once the market has none left.
+function renderMarketRegistration() {
+  const box = document.getElementById("marketRegSection");
+  if (!box) return;
+  const market = currentMarket();
+  const list = state.role === "MH" && !state.isAdmin ? state.upcomingLeagues.filter(u => u.market === market) : [];
+  if (list.length === 0) { box.style.display = "none"; return; }
+  box.style.display = "block";
+  box.innerHTML = `<h2>Teams signed up</h2><p class="muted" style="margin-top:-4px">Leagues open for registration — click one for details</p>` +
+    list.map(u => {
+      const pct = u.maxTeams ? Math.min(100, Math.round(u.teams / u.maxTeams * 100)) : 0;
+      return `<div class="mr-row" data-id="${escapeHtml(u.id)}"><div class="ld-team-top"><span class="nm">${escapeHtml(u.name)}</span><span>${u.teams}${u.maxTeams ? " of " + u.maxTeams : ""} ${u.teams === 1 ? "team" : "teams"}</span></div><div class="ld-bar"><div class="fill" style="width:${pct}%"></div></div></div>`;
+    }).join("");
+  box.querySelectorAll(".mr-row").forEach(r => r.addEventListener("click", () => {
+    const sel = document.getElementById("leagueSelect");
+    sel.value = "up:" + r.dataset.id;
+    refreshAll();
+  }));
 }
 
 function refreshAll() {
