@@ -28,7 +28,7 @@
   header {
     background: var(--navy);
     color: white;
-    padding: 20px 16px;
+    padding: 20px 16px 44px; /* extra room: the switcher card below overlaps the header by 24px */
   }
   .hdr-inner { max-width: 720px; margin: 0 auto; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   header .signed-in-bar { margin: 0; padding: 0; flex-direction: column; align-items: flex-end; gap: 4px; color: rgba(255,255,255,.85); text-align: right; flex: none; }
@@ -443,6 +443,7 @@
     <section class="card" id="todoSection">
       <h2>Your To-Dos</h2>
       <div id="todoList" class="empty">Loading tasks from Asana…</div>
+      <div id="todoOutreach"></div><!-- Market Host: one "Complete outreach tasks for <league>" row per league -->
     </section>
 
     <!-- Market Host, whole-market view only: Teams Signed Up bars for every league still open for registration. -->
@@ -1205,7 +1206,7 @@ async function loadOutreach(leagues, container, force, summary) {
     const res = await fetch(proxyUrl("/outreach/list?" + qs), { headers: { Authorization: "Bearer " + state.sessionToken } });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) throw new Error(data.error || `Outreach list returned ${res.status}`);
-    const entry = { at: Date.now(), items: data.items || [], byLeague: data.byLeague || [], notes: data.notes || [], warnings: data.warnings || [] };
+    const entry = { at: (data.warnings || []).length ? 0 : Date.now(), items: data.items || [], byLeague: data.byLeague || [], notes: data.notes || [], warnings: data.warnings || [] };
     state.outreachCache[key] = entry;
     if (container.dataset.key !== key) return entry.items.length; // user moved on to another league
     return draw(container, leagues, entry);
@@ -1242,7 +1243,9 @@ function renderOutreach(container, leagues, entry) {
   const items = entry.items;
   if (!items.length) {
     container.className = "empty";
-    container.innerHTML = entry.notes.length ? entry.notes.map(escapeHtml).join(" ") : "Nobody left to contact — everyone who played here before has already signed up.";
+    container.innerHTML = entry.warnings.length
+      ? "Couldn't finish loading this list, so it may be incomplete — refresh to try again. " + entry.warnings.map(escapeHtml).join(" · ")
+      : entry.notes.length ? entry.notes.map(escapeHtml).join(" ") : "Nobody left to contact — everyone who played here before has already signed up.";
     return 0;
   }
   container.className = "";
@@ -1356,17 +1359,26 @@ function renderTodos() {
 function renderOutreachCard() {
   const outreachSection = document.getElementById("outreachSection");
   const outreachList = document.getElementById("outreachList");
+  const todoList = document.getElementById("todoList");
+  const todoOutreach = document.getElementById("todoOutreach");
   if (!outreachSection || !outreachList) return;
+  const isMH = state.role === "MH";
+  // Market Hosts get one task per league inside Your To-Dos; Culture Captains get the full list in its own card.
+  outreachSection.style.display = "none";
+  if (todoOutreach) { todoOutreach.innerHTML = ""; todoOutreach.style.display = ""; }
+  if (todoList) todoList.style.display = "";
   const leagues = outreachLeaguesForMainCard();
-  if (leagues.length === 0) {
-    outreachSection.style.display = "none";
-    outreachList.innerHTML = "";
-    return;
-  }
-  outreachSection.style.display = "block";
+  if (leagues.length === 0) return;
+  const target = isMH ? todoOutreach : outreachList;
+  if (!target) return;
+  if (!isMH) outreachSection.style.display = "block";
   const key = leagues.slice().sort().join("||");
-  loadOutreach(leagues, outreachList, false, state.role === "MH").then(n => {
-    if (n === 0 && outreachList.dataset.key === key) outreachSection.style.display = "none";
+  loadOutreach(leagues, target, false, isMH).then(n => {
+    if (target.dataset.key !== key) return;
+    if (isMH) {
+      // The "No open to-dos" line is pointless when outreach tasks are listed right below the heading.
+      if (n > 0 && todoList && todoList.classList.contains("empty") && target.style.display !== "none") todoList.style.display = "none";
+    } else if (n === 0) outreachSection.style.display = "none";
   });
 }
 
@@ -2201,7 +2213,7 @@ function applyLeagueFocus() {
   const box = document.getElementById("leagueDetailSection");
   const sel = document.getElementById("leagueSelect");
   const focused = state.role === "MH" && !state.isAdmin && sel && sel.value !== "";
-  ["outreachSection", "resourcesSection", "handbookSection", "milestoneSection", "roleContent", "routingCard", "marketRegSection"].forEach(id => {
+  ["outreachSection", "todoSection", "todoOutreach", "resourcesSection", "handbookSection", "milestoneSection", "roleContent", "routingCard", "marketRegSection"].forEach(id => {
     const el = document.getElementById(id);
     if (el && focused) el.style.display = "none";
   });
@@ -2210,7 +2222,7 @@ function applyLeagueFocus() {
     box.style.display = "none";
     // These two aren't redrawn by any other render function, so bring them back
     // when the host returns to "Whole market" (the rest are re-shown by their own renderers).
-    ["handbookSection", "routingCard"].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = ""; });
+    ["handbookSection", "routingCard", "todoSection"].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = ""; });
     return;
   }
   let name = null;
