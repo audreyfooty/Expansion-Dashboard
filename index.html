@@ -124,6 +124,14 @@
   .ld-tl-node.next .ld-tl-dot { border-color: #1e64d4; box-shadow: 0 0 0 4px rgba(30,100,212,.18); }
   .ld-tl-date { font-size: 15px; font-weight: 800; color: #111827; }
   .ld-tl-label { font-size: 12px; color: #6b7280; }
+  .ld-panel { display: none; margin-top: 12px; padding: 14px 16px; background: #f8fafc; border: 1px solid var(--border); border-radius: 12px; }
+  .ld-panel .ld-grid { margin-bottom: 0; }
+  .ld-reach { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  .ld-reach th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; padding: 4px 8px 6px 0; border-bottom: 1px solid var(--border); }
+  .ld-reach td { padding: 8px 8px 8px 0; font-size: 14px; border-bottom: 1px solid #f0f2f6; vertical-align: top; }
+  .ld-tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; }
+  .ld-tag.cap { background: #e6f0ff; color: #1e4fa8; }
+  .ld-tag.fa { background: #fde8f1; color: #b4236a; }
   .ld-map { display: none; margin-top: 12px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
   .ld-map iframe { width: 100%; height: 260px; border: 0; display: block; }
 
@@ -2152,7 +2160,7 @@ function ldMapQuery(d) {
 }
 
 // Hero banner (day/time, venue, status pill, chips, quick buttons) + dated timeline + map toggle.
-function ldOverview(d) {
+function ldOverview(d, permitPanel) {
   const L = d.league, P = d.permit, upcoming = d.kind === "upcoming";
   const DAY = 86400000, now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const start = ldParseDate(L.startDate);
@@ -2183,7 +2191,7 @@ function ldOverview(d) {
     q ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Directions</a>` : "",
     q ? `<button type="button" class="ld-map-btn" data-q="${escapeHtml(q)}">Show map</button>` : "",
     L.regLink ? `<a href="${escapeHtml(L.regLink)}" target="_blank" rel="noopener">Registration page</a>` : "",
-    P.link ? `<a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Permit</a>` : "",
+    permitPanel ? `<button type="button" class="ld-permit-btn">Permit info</button>` : "",
   ].join("");
   return `<div class="ld-hero">
       <div class="ld-hero-top">
@@ -2195,6 +2203,7 @@ function ldOverview(d) {
       <div class="ld-actions">${actions}</div>
     </div>
     <div class="ld-map" id="ldMap"></div>
+    ${permitPanel ? `<div class="ld-panel" id="ldPermit">${permitPanel}</div>` : ""}
     ${timeline}`;
 }
 
@@ -2214,22 +2223,36 @@ function renderLeagueDetail(box, d) {
     P.cost != null ? ldRow("Permit cost", "$" + Number(P.cost).toLocaleString() + (P.costIsEstimate ? " (estimate)" : "") + (P.paid ? " · paid" : "")) : "",
     contact,
     P.link ? `<div><span class="k">Permit</span><a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Open permit</a></div>` : ""].join("");
+  const permitPanel = (permitRows || P.notes)
+    ? `<div class="ld-grid">${permitRows}${P.link ? `<div><span class="k">Permit</span><a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Open permit</a></div>` : ""}</div>${P.notes ? `<div class="ld-note">${escapeHtml(P.notes)}</div>` : ""}` : "";
+  const reach = d.reachouts || [];
+  const capN = reach.filter(r => r.role === "Captain").length, faN = reach.length - capN;
+  const reachHtml = upcoming
+    ? `<div class="ld-h">Played here before, not signed up yet</div>` + (reach.length
+      ? `<div class="ld-legend">${capN} ${capN === 1 ? "captain" : "captains"} and ${faN} female free ${faN === 1 ? "agent" : "agents"} who played at this venue in the last year and aren't registered for any league this season yet.</div>
+         <table class="ld-reach"><tr><th>Name</th><th>Role</th><th>Last played</th></tr>${reach.map(r => `<tr><td>${escapeHtml(r.first)} ${escapeHtml(r.last)}${r.team ? `<div class="muted" style="font-size:12.5px">${escapeHtml(r.team)}</div>` : ""}</td><td><span class="ld-tag ${r.role === "Captain" ? "cap" : "fa"}">${escapeHtml(r.role)}</span></td><td>${escapeHtml(r.lastLeague)}</td></tr>`).join("")}</table>`
+      : `<div class="muted">No one to reach out to — everyone who qualifies has already signed up, or no history was found for this venue.</div>`)
+    : "";
   const faGroup = (d.freeAgents.length || faTeams.length)
     ? `<div class="ld-grp">Free agent teams</div>${d.freeAgents.length ? ldFreeAgentBar(d.freeAgents) : ""}${faTeams.map(ldTeamBar).join("")}` : "";
   const fullGroup = fullTeams.length ? `<div class="ld-grp">Full teams</div>${fullTeams.map(ldTeamBar).join("")}` : "";
   box.innerHTML = `
     <h2>${upcoming ? "Upcoming league overview" : "League overview"}</h2>
-    ${ldOverview(d)}
+    ${ldOverview(d, permitPanel)}
     <div class="ld-h">${upcoming ? "Registration so far" : "Teams"}</div>
     ${upcoming ? capacity : ""}
     <div class="ld-legend"><span class="ld-key"><i style="background:#4a7fc1"></i>Men</span><span class="ld-key"><i style="background:#e0679a"></i>Women</span> Bar = players vs. roster size · dark tick = minimum roster · click a team to see its players</div>
     ${d.teams.length || d.freeAgents.length ? faGroup + fullGroup : '<div class="muted">No teams yet.</div>'}
-    <div class="ld-h">Permit &amp; field</div>
-    <div class="ld-grid">${permitRows || '<div class="muted">No permit info on file.</div>'}</div>
-    ${P.notes ? `<div class="ld-note">${escapeHtml(P.notes)}</div>` : ""}
+    ${reachHtml}
     ${codes}
     ${d.warnings && d.warnings.length ? `<p class="muted" style="margin-top:14px">${d.warnings.map(escapeHtml).join(" · ")}</p>` : ""}`;
   box.querySelectorAll(".ld-team-btn").forEach(b => b.addEventListener("click", () => b.parentElement.classList.toggle("open")));
+  const permBtn = box.querySelector(".ld-permit-btn"), permBox = box.querySelector("#ldPermit");
+  if (permBtn && permBox) permBtn.addEventListener("click", () => {
+    const open = permBox.style.display === "block";
+    permBox.style.display = open ? "none" : "block";
+    permBtn.textContent = open ? "Permit info" : "Hide permit info";
+  });
   const mapBtn = box.querySelector(".ld-map-btn"), mapBox = box.querySelector("#ldMap");
   if (mapBtn && mapBox) mapBtn.addEventListener("click", () => {
     const open = mapBox.style.display === "block";
