@@ -305,6 +305,20 @@
   .outreach-modal-saved { margin-top: 12px; color: var(--green); font-size: 13px; font-weight: 600; }
   .outreach-modal-actions { margin-top: 18px; display: flex; justify-content: flex-end; gap: 10px; }
 
+  /* ---- Outreach Tasks (shared list) ---- */
+  .oc-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f0f2f6; }
+  .oc-row:last-child { border-bottom: none; }
+  .oc-check { width: 20px; height: 20px; margin-top: 2px; cursor: pointer; flex: none; accent-color: var(--green); }
+  .oc-main { flex: 1; min-width: 0; }
+  .oc-name { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .oc-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .oc-phone { font-size: 14px; margin-top: 3px; }
+  .oc-phone a { color: inherit; font-weight: 600; text-decoration: none; }
+  .oc-status { font-size: 13px; margin-top: 5px; color: var(--green); font-weight: 600; }
+  .oc-status .oc-reason { color: var(--muted); font-weight: 400; }
+  .oc-err { font-size: 12.5px; color: var(--orange); font-weight: 600; margin-top: 4px; }
+  .oc-row.done .oc-name, .oc-row.done .oc-sub, .oc-row.done .oc-phone { opacity: .55; }
+
   /* ---- admin overview ---- */
   .admin-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   .admin-table th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; padding: 6px 8px; border-bottom: 1px solid var(--border); }
@@ -515,8 +529,8 @@
     </section>
 
     <section class="card" id="adminOutreachSection">
-      <h2>Registration Outreach Responses</h2>
-      <div class="muted" style="margin-top:4px; margin-bottom:10px;">Every captain/free-agent check-in a Culture Captain has logged, across all markets. "Re-registered" only flips once the person actually shows up signed up again — not just from a "Yes" response.</div>
+      <h2>Outreach Tasks Log</h2>
+      <div class="muted" style="margin-top:4px; margin-bottom:10px;">Every previous player a Culture Captain or Market Host has marked as reached out, across all markets, with the response they logged.</div>
       <div id="adminOutreachTable" class="empty">Loading…</div>
     </section>
 
@@ -657,7 +671,8 @@ const state = {
   adminOutreach: [], // "Registration Outreach" rows, for the admin report table
 
   // ---- registration outreach modal (captain-facing) ----
-  outreachModalTask: null, // the outreach task currently open in the modal, if any
+  outreachModalTask: null, // the person currently open in the Log response pop-up: { pid, name, leagues, container, response, reason }
+  outreachCache: {},       // key (league names) -> { at, items, notes, warnings } for the shared Outreach Tasks list
 };
 
 function parseCaptainLeagues(leagueField) {
@@ -1044,7 +1059,7 @@ function buildTodoRow(t, onCheckFn, opts) {
   // in the Worker). Instead they get a button that opens a small modal to
   // log a Yes/No/Hesitant response, which just records data without
   // completing or hiding the task.
-  const isOutreach = t.kind === "Outreach";
+  const isOutreach = false; // retired: Outreach Tasks now come from the shared list (renderOutreach)
   // Culture Captains see plain-text to-do titles (no Asana link) — they don't
   // work in Asana. Market Hosts and the admin view keep the clickable link.
   const showAsanaLink = !(state.role === "CC" && !state.isAdmin);
@@ -1081,14 +1096,13 @@ function buildTodoRow(t, onCheckFn, opts) {
 
 /* ---------------- Registration outreach modal ---------------- */
 
-function openOutreachModal(task) {
-  state.outreachModalTask = task;
-  document.getElementById("outreachModalTitle").textContent = task.title;
-  document.getElementById("outreachModalSubtitle").textContent =
-    (task.notes || "").split("\n")[0] || "Log whether they're returning next season.";
-  document.querySelectorAll('input[name="outreachResponse"]').forEach(r => { r.checked = false; });
-  document.getElementById("outreachReasonField").style.display = "none";
-  document.getElementById("outreachReasonText").value = "";
+function openOutreachModal(person) {
+  state.outreachModalTask = person;
+  document.getElementById("outreachModalTitle").textContent = person.name;
+  document.getElementById("outreachModalSubtitle").textContent = "Log whether they're returning next season.";
+  document.querySelectorAll('input[name="outreachResponse"]').forEach(r => { r.checked = r.value === person.response; });
+  document.getElementById("outreachReasonText").value = person.reason || "";
+  onOutreachResponseChange();
   document.getElementById("outreachModalError").style.display = "none";
   document.getElementById("outreachModalSaved").style.display = "none";
   document.getElementById("outreachModalSubmit").disabled = false;
@@ -1108,8 +1122,8 @@ function onOutreachResponseChange() {
 }
 
 async function onOutreachModalSubmit() {
-  const task = state.outreachModalTask;
-  if (!task) return;
+  const person = state.outreachModalTask;
+  if (!person) return;
   const selected = document.querySelector('input[name="outreachResponse"]:checked');
   const errBox = document.getElementById("outreachModalError");
   errBox.style.display = "none";
@@ -1122,19 +1136,153 @@ async function onOutreachModalSubmit() {
   btn.disabled = true;
   btn.textContent = "Saving...";
   try {
-    await apiPost("/outreach/respond", {
-      gid: task.gid,
-      response: selected.value,
-      notes: document.getElementById("outreachReasonText").value.trim(),
+    await outreachPost({
+      leagues: person.leagues, pid: person.pid, response: selected.value,
+      reason: document.getElementById("outreachReasonText").value.trim(),
     });
     document.getElementById("outreachModalSaved").style.display = "block";
     setTimeout(closeOutreachModal, 900);
+    loadOutreach(person.leagues, person.container, true);
   } catch (e) {
     errBox.textContent = "Couldn't save that: " + e.message;
     errBox.style.display = "block";
     btn.disabled = false;
     btn.textContent = "Save response";
   }
+}
+
+/* ---------------- Outreach Tasks (shared by Market Hosts and Culture Captains) ---------------- */
+// One list per market: previous captains + women free agents who played at the same venue on the
+// same day and haven't signed up for the new season. Anyone's "I reached out" check shows for
+// everyone else in the market (greyed, with who/when/response), so nobody contacts twice.
+
+async function outreachPost(body) {
+  if (!state.sessionToken) throw new Error("Please sign out and sign back in first.");
+  const res = await fetch(proxyUrl("/outreach/log"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + state.sessionToken },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) throw new Error(data.error || `Save failed (${res.status})`);
+  state.outreachCache = {}; // counts on the whole-market page must not go stale
+  return data;
+}
+
+function formatOutreachPhone(raw) {
+  const d = String(raw || "").replace(/\D/g, "");
+  const t = d.length === 11 && d[0] === "1" ? d.slice(1) : d;
+  return t.length === 10 ? `(${t.slice(0, 3)}) ${t.slice(3, 6)}-${t.slice(6)}` : String(raw || "");
+}
+function formatOutreachDate(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+// Which leagues feed the Outreach Tasks card on the main page.
+function outreachLeaguesForMainCard() {
+  if (!state.sessionToken) return [];
+  if (state.role === "CC") {
+    const l = state.resolvedLeagueName || state.activeLeague;
+    return l ? [l] : [];
+  }
+  const m = currentMarket(); // Market Host, whole-market view: every league open for registration
+  return (state.upcomingLeagues || []).filter(u => u.market === m).map(u => u.name);
+}
+
+// Fetches (60 s cache) and draws the list into `container`. Resolves to the number of people listed
+// (-1 on error) so the main card can hide itself when there is nothing to show.
+async function loadOutreach(leagues, container, force, summary) {
+  const key = leagues.slice().sort().join("||");
+  container.dataset.key = key;
+  const cached = state.outreachCache[key];
+  const draw = summary ? renderOutreachSummary : renderOutreach;
+  if (cached && !force && Date.now() - cached.at < 60000) return draw(container, leagues, cached);
+  if (!cached) { container.className = "empty"; container.innerHTML = "Loading…"; }
+  try {
+    if (!state.sessionToken) throw new Error("Please sign out and sign back in to see Outreach Tasks.");
+    const qs = leagues.map(l => "league=" + encodeURIComponent(l)).join("&");
+    const res = await fetch(proxyUrl("/outreach/list?" + qs), { headers: { Authorization: "Bearer " + state.sessionToken } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) throw new Error(data.error || `Outreach list returned ${res.status}`);
+    const entry = { at: Date.now(), items: data.items || [], byLeague: data.byLeague || [], notes: data.notes || [], warnings: data.warnings || [] };
+    state.outreachCache[key] = entry;
+    if (container.dataset.key !== key) return entry.items.length; // user moved on to another league
+    return draw(container, leagues, entry);
+  } catch (e) {
+    if (container.dataset.key === key) { container.className = "empty"; container.innerHTML = "Couldn't load Outreach Tasks: " + escapeHtml(e.message); }
+    return -1;
+  }
+}
+
+// Market Host whole-market page: ONE task per league that still has people to contact, instead of
+// the full list. Clicking a task opens that league's page, where the list lives.
+function renderOutreachSummary(container, leagues, entry) {
+  const open = entry.byLeague.filter(b => b.todo > 0);
+  if (!open.length) { container.className = "empty"; container.innerHTML = ""; return 0; }
+  const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+  const dayIdx = (n) => { const i = DAYS.findIndex(x => String(n).toLowerCase().includes("| " + x)); return i < 0 ? 99 : i; };
+  open.sort((a, b) => dayIdx(a.league) - dayIdx(b.league) || a.league.localeCompare(b.league));
+  container.className = "";
+  container.innerHTML = open.map((b, i) => `
+    <div class="todo-row oc-task" data-i="${i}" style="cursor:pointer">
+      <div class="todo-main"><span class="todo-title">Complete outreach tasks for ${escapeHtml(b.league)}</span></div>
+      <span class="todo-due">${b.todo} still to contact</span>
+    </div>`).join("");
+  container.querySelectorAll(".oc-task").forEach(row => row.addEventListener("click", () => {
+    const u = (state.upcomingLeagues || []).find(x => x.name === open[+row.dataset.i].league);
+    if (!u) return;
+    document.getElementById("leagueSelect").value = "up:" + u.id;
+    refreshAll();
+  }));
+  return open.length;
+}
+
+function renderOutreach(container, leagues, entry) {
+  const items = entry.items;
+  if (!items.length) {
+    container.className = "empty";
+    container.innerHTML = entry.notes.length ? entry.notes.map(escapeHtml).join(" ") : "Nobody left to contact — everyone who played here before has already signed up.";
+    return 0;
+  }
+  container.className = "";
+  const todo = items.filter(i => !i.reachedOut).length;
+  container.innerHTML = `
+    <div class="ld-legend">${todo} to contact · ${items.length - todo} already reached out. Captains and women free agents who played at your venue on your day last year and haven't signed up yet. People drop off automatically once they register. Check the box once you've reached out, so no one else in your market contacts them too.</div>
+    ${items.map((it, i) => {
+      const digits = String(it.phone || "").replace(/[^\d+]/g, "");
+      const status = it.reachedOut
+        ? `<div class="oc-status">Reached out by ${escapeHtml(it.reachedOutBy || "someone")}${it.reachedOutAt ? " · " + escapeHtml(formatOutreachDate(it.reachedOutAt)) : ""}${it.response ? ` · ${escapeHtml(it.response)}${it.reason ? `<span class="oc-reason">: ${escapeHtml(it.reason)}</span>` : ""}` : ""}</div>` : "";
+      return `<div class="oc-row${it.reachedOut ? " done" : ""}" data-i="${i}">
+        <input type="checkbox" class="oc-check" ${it.reachedOut ? "checked" : ""} title="I reached out to this person" />
+        <div class="oc-main">
+          <div class="oc-name">${escapeHtml(it.first)} ${escapeHtml(it.last)} <span class="ld-tag ${it.role === "Captain" ? "cap" : "fa"}">${escapeHtml(it.role)}</span></div>
+          <div class="oc-sub">${it.team ? escapeHtml(it.team) + " · " : ""}Last played: ${escapeHtml(it.lastLeague)}</div>
+          <div class="oc-phone">${it.phone ? `<a href="tel:${escapeHtml(digits)}">${escapeHtml(formatOutreachPhone(it.phone))}</a>` : `<span class="muted">No phone on file</span>`}</div>
+          ${status}
+          <div class="oc-err" style="display:none"></div>
+        </div>
+        <button type="button" class="outreach-log-btn${it.response ? " logged" : ""}">${it.response ? "Edit response" : "Log response"}</button>
+      </div>`;
+    }).join("")}
+    ${entry.warnings.length ? `<p class="muted" style="margin-top:10px">${entry.warnings.map(escapeHtml).join(" · ")}</p>` : ""}`;
+  container.querySelectorAll(".oc-row").forEach(row => {
+    const it = items[+row.dataset.i];
+    const cb = row.querySelector(".oc-check"), err = row.querySelector(".oc-err");
+    cb.addEventListener("change", async () => {
+      cb.disabled = true; err.style.display = "none";
+      try {
+        await outreachPost({ leagues, pid: it.pid, reachedOut: cb.checked });
+      } catch (e) {
+        cb.checked = !cb.checked; err.textContent = e.message; err.style.display = "block";
+        cb.disabled = false; return;
+      }
+      loadOutreach(leagues, container, true);
+    });
+    row.querySelector(".outreach-log-btn").addEventListener("click", () =>
+      openOutreachModal({ pid: it.pid, name: `${it.first} ${it.last}`.trim(), leagues, container, response: it.response, reason: it.reason }));
+  });
+  return items.length;
 }
 
 async function onTodoCheck(gid, rowEl) {
@@ -1189,7 +1337,6 @@ function renderTodos() {
   // modal, not check a box) and Audrey wants them visually distinct rather
   // than mixed in with ordinary to-dos.
   const regularTasks = filtered.filter(t => t.kind !== "Outreach");
-  const outreachTasks = filtered.filter(t => t.kind === "Outreach");
 
   if (regularTasks.length === 0) {
     list.className = "empty";
@@ -1200,18 +1347,27 @@ function renderTodos() {
     regularTasks.forEach(t => list.appendChild(buildTodoRow(t, onTodoCheck)));
   }
 
-  // Hide the whole card when there's nothing to show — most captains won't
-  // have any outreach tasks, so an empty "Outreach Tasks" card would just be
-  // clutter for them.
-  if (outreachTasks.length === 0) {
+  renderOutreachCard();
+}
+
+// Outreach Tasks card on the main page: the shared previous-players list (same for Culture Captains
+// and Market Hosts). Hidden when there is nothing to show (e.g. no league at this venue/day has
+// opened registration yet). Also called from applyLeagueFocus() once upcoming leagues have loaded.
+function renderOutreachCard() {
+  const outreachSection = document.getElementById("outreachSection");
+  const outreachList = document.getElementById("outreachList");
+  if (!outreachSection || !outreachList) return;
+  const leagues = outreachLeaguesForMainCard();
+  if (leagues.length === 0) {
     outreachSection.style.display = "none";
     outreachList.innerHTML = "";
-  } else {
-    outreachSection.style.display = "block";
-    outreachList.className = "";
-    outreachList.innerHTML = "";
-    outreachTasks.forEach(t => outreachList.appendChild(buildTodoRow(t, onTodoCheck)));
+    return;
   }
+  outreachSection.style.display = "block";
+  const key = leagues.slice().sort().join("||");
+  loadOutreach(leagues, outreachList, false, state.role === "MH").then(n => {
+    if (n === 0 && outreachList.dataset.key === key) outreachSection.style.display = "none";
+  });
 }
 
 function renderResources() {
@@ -1593,7 +1749,7 @@ async function loadAdminData() {
     const [rosterData, attendanceData, outreachData] = await Promise.all([
       apiGet("/admin/roster"),
       apiGet("/admin/attendance"),
-      apiGet("/admin/outreach"),
+      state.sessionToken ? fetch(proxyUrl("/admin/outreach-log"), { headers: { Authorization: "Bearer " + state.sessionToken } }).then(r => r.json()).catch(() => ({ outreach: [] })) : Promise.resolve({ outreach: [] }),
     ]);
     state.adminRoster = rosterData.roster || [];
     state.adminAttendance = attendanceData.attendance || [];
@@ -1618,28 +1774,21 @@ function renderAdminOutreach() {
   const box = document.getElementById("adminOutreachTable");
   if (!box) return;
   if (!state.adminOutreach || state.adminOutreach.length === 0) {
-    box.innerHTML = `<div class="empty">No registration outreach on file yet.</div>`;
+    box.innerHTML = `<div class="empty">No outreach logged yet.</div>`;
     return;
   }
-  // Most recently responded first, so freshly-logged answers surface without
-  // scrolling; rows with no response yet sort to the bottom.
-  const rows = [...state.adminOutreach].sort((a, b) => {
-    if (!a.respondedAt && !b.respondedAt) return 0;
-    if (!a.respondedAt) return 1;
-    if (!b.respondedAt) return -1;
-    return new Date(b.respondedAt) - new Date(a.respondedAt);
-  });
+  // Most recent first; rows nobody has acted on can't exist (rows are only created when someone checks or logs).
+  const rows = [...state.adminOutreach].sort((a, b) => new Date(b.reachedOutAt || 0) - new Date(a.reachedOutAt || 0));
   box.innerHTML = `
     <table class="admin-table">
-      <tr><th>Name</th><th>Market / League</th><th>Role</th><th>Response</th><th>Notes</th><th>Status</th></tr>
+      <tr><th>Player</th><th>Market / Season</th><th>Reached out by</th><th>Response</th><th>Reason</th></tr>
       ${rows.map(o => `
         <tr>
-          <td>${escapeHtml(o.fullName || "?")}</td>
-          <td>${escapeHtml(o.market || "?")} — <span class="muted">${escapeHtml(o.league || "")}</span></td>
-          <td>${escapeHtml(o.role || "")}</td>
+          <td>${escapeHtml(o.player || "?")}</td>
+          <td>${escapeHtml(o.market || "?")} — <span class="muted">${escapeHtml(o.season || "")}</span></td>
+          <td>${o.reachedOut ? escapeHtml(o.reachedOutBy || "") + (o.reachedOutAt ? ` <span class="muted">· ${escapeHtml(formatOutreachDate(o.reachedOutAt))}</span>` : "") : "<span class=\"muted\">Undone</span>"}</td>
           <td>${o.response ? escapeHtml(o.response) : "<span class=\"muted\">Not logged yet</span>"}</td>
-          <td>${o.responseNotes ? escapeHtml(o.responseNotes) : ""}</td>
-          <td>${o.resolved ? "<span style=\"color: var(--green); font-weight:600;\">Re-registered ✓</span>" : "<span class=\"muted\">Pending</span>"}</td>
+          <td>${o.reason ? escapeHtml(o.reason) : ""}</td>
         </tr>
       `).join("")}
     </table>
@@ -2056,7 +2205,7 @@ function applyLeagueFocus() {
     const el = document.getElementById(id);
     if (el && focused) el.style.display = "none";
   });
-  if (!focused) renderMarketRegistration();
+  if (!focused) { renderMarketRegistration(); renderOutreachCard(); }
   if (!focused) {
     box.style.display = "none";
     // These two aren't redrawn by any other render function, so bring them back
@@ -2177,8 +2326,8 @@ function ldOverview(d, permitPanel) {
   const events = [
     upcoming ? { label: "Registration closes", date: ldParseDate(L.registrationEnd) } : null,
     { label: "Season starts", date: start },
-    { label: "Playoffs", date: ldParseDate(na(L.playoffStart)) },
-    { label: "Championship", date: ldParseDate(na(L.championship)) },
+    // Playoffs and the championship are the same day, so show one stop (falls back to the championship date if no playoff date).
+    { label: "Playoffs", date: ldParseDate(na(L.playoffStart)) || ldParseDate(na(L.championship)) },
   ].filter(e => e && e.date).sort((a, b) => a.date - b.date);
   const nextIdx = events.findIndex(e => e.date >= today);
   const fmt = (dt) => dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -2225,14 +2374,7 @@ function renderLeagueDetail(box, d) {
     P.link ? `<div><span class="k">Permit</span><a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Open permit</a></div>` : ""].join("");
   const permitPanel = (permitRows || P.notes)
     ? `<div class="ld-grid">${permitRows}${P.link ? `<div><span class="k">Permit</span><a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Open permit</a></div>` : ""}</div>${P.notes ? `<div class="ld-note">${escapeHtml(P.notes)}</div>` : ""}` : "";
-  const reach = d.reachouts || [];
-  const capN = reach.filter(r => r.role === "Captain").length, faN = reach.length - capN;
-  const reachHtml = upcoming
-    ? `<div class="ld-h">Played here before, not signed up yet</div>` + (reach.length
-      ? `<div class="ld-legend">${capN} ${capN === 1 ? "captain" : "captains"} and ${faN} female free ${faN === 1 ? "agent" : "agents"} who played at this venue in the last year and aren't registered for any league this season yet.</div>
-         <table class="ld-reach"><tr><th>Name</th><th>Role</th><th>Last played</th></tr>${reach.map(r => `<tr><td>${escapeHtml(r.first)} ${escapeHtml(r.last)}${r.team ? `<div class="muted" style="font-size:12.5px">${escapeHtml(r.team)}</div>` : ""}</td><td><span class="ld-tag ${r.role === "Captain" ? "cap" : "fa"}">${escapeHtml(r.role)}</span></td><td>${escapeHtml(r.lastLeague)}</td></tr>`).join("")}</table>`
-      : `<div class="muted">No one to reach out to — everyone who qualifies has already signed up, or no history was found for this venue.</div>`)
-    : "";
+  const reachHtml = `<div class="ld-h">Outreach Tasks</div><div id="ldOutreach" class="empty">Loading…</div>`;
   const faGroup = (d.freeAgents.length || faTeams.length)
     ? `<div class="ld-grp">Free agent teams</div>${d.freeAgents.length ? ldFreeAgentBar(d.freeAgents) : ""}${faTeams.map(ldTeamBar).join("")}` : "";
   const fullGroup = fullTeams.length ? `<div class="ld-grp">Full teams</div>${fullTeams.map(ldTeamBar).join("")}` : "";
@@ -2247,6 +2389,7 @@ function renderLeagueDetail(box, d) {
     ${codes}
     ${d.warnings && d.warnings.length ? `<p class="muted" style="margin-top:14px">${d.warnings.map(escapeHtml).join(" · ")}</p>` : ""}`;
   box.querySelectorAll(".ld-team-btn").forEach(b => b.addEventListener("click", () => b.parentElement.classList.toggle("open")));
+  loadOutreach([d.league.name], box.querySelector("#ldOutreach"));
   const permBtn = box.querySelector(".ld-permit-btn"), permBox = box.querySelector("#ldPermit");
   if (permBtn && permBox) permBtn.addEventListener("click", () => {
     const open = permBox.style.display === "block";
