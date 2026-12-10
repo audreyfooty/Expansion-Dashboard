@@ -30,6 +30,9 @@
     color: white;
     padding: 20px 16px;
   }
+  .hdr-inner { max-width: 720px; margin: 0 auto; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  header .signed-in-bar { margin: 0; padding: 0; flex-direction: column; align-items: flex-end; gap: 4px; color: rgba(255,255,255,.85); text-align: right; flex: none; }
+  header .signed-in-bar button { color: #fff; opacity: .9; padding: 0; }
   header h1 { margin: 0 0 4px; font-size: 20px; }
   header p { margin: 0; opacity: 0.8; font-size: 13px; }
 
@@ -98,6 +101,32 @@
   section.card p { line-height: 1.5; font-size: 14.5px; margin: 0 0 8px; }
 
   /* Market Host league detail */
+  .ld-hero { background: linear-gradient(135deg, #12294d 0%, #1e64d4 100%); color: #fff; border-radius: 14px; padding: 18px 18px 16px; margin: 4px 0 14px; }
+  .ld-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+  .ld-hero-day { font-size: 30px; font-weight: 800; letter-spacing: -.02em; line-height: 1.05; }
+  .ld-hero-time { font-size: 17px; opacity: .92; margin-top: 3px; }
+  .ld-hero-venue { font-size: 15px; opacity: .9; margin-top: 10px; }
+  .ld-pill { background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+  .ld-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .ld-chip { background: #fff; color: #12294d; border-radius: 999px; padding: 3px 11px; font-size: 12.5px; font-weight: 700; }
+  .ld-chip.soft { background: rgba(255,255,255,.16); color: #fff; font-weight: 600; }
+  .ld-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .ld-actions a, .ld-actions button { all: unset; cursor: pointer; background: #fff; color: #12294d; font-size: 13.5px; font-weight: 700; padding: 8px 14px; border-radius: 9px; }
+  .ld-actions a:hover, .ld-actions button:hover { background: #eaf1fd; }
+  .ld-tl { display: flex; align-items: flex-start; margin: 6px 0 4px; }
+  .ld-tl-node { flex: 1; text-align: center; position: relative; padding-top: 22px; min-width: 0; }
+  .ld-tl-node::before { content: ""; position: absolute; top: 6px; left: 0; right: 0; height: 3px; background: #dbe2ee; }
+  .ld-tl-node:first-child::before { left: 50%; }
+  .ld-tl-node:last-child::before { right: 50%; }
+  .ld-tl-node.done::before { background: #2f855a; }
+  .ld-tl-dot { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 15px; height: 15px; border-radius: 50%; background: #fff; border: 3px solid #b8c3d6; z-index: 1; }
+  .ld-tl-node.done .ld-tl-dot { background: #2f855a; border-color: #2f855a; }
+  .ld-tl-node.next .ld-tl-dot { border-color: #1e64d4; box-shadow: 0 0 0 4px rgba(30,100,212,.18); }
+  .ld-tl-date { font-size: 15px; font-weight: 800; color: #111827; }
+  .ld-tl-label { font-size: 12px; color: #6b7280; }
+  .ld-map { display: none; margin-top: 12px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
+  .ld-map iframe { width: 100%; height: 260px; border: 0; display: block; }
+
   .ld-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 18px; margin-bottom: 6px; }
   .ld-grid div { font-size: 14px; line-height: 1.4; }
   .ld-grid .k { display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; }
@@ -307,8 +336,17 @@
 <body>
 
 <header>
-  <h1>⚽ Footy Field Dashboard</h1>
-  <p id="todayLine">Loading today's date...</p>
+  <div class="hdr-inner">
+    <div>
+      <h1>⚽ Footy Field Dashboard</h1>
+      <p id="todayLine">Loading today's date...</p>
+    </div>
+    <!-- Signed-in bar (Culture Captain or Market Host, shown once signed in) -->
+    <div class="signed-in-bar" id="signedInBar" style="display:none;">
+      <span id="signedInLabel"></span>
+      <button id="signOutBtn">Sign out</button>
+    </div>
+  </div>
 </header>
 
 <div class="controls">
@@ -318,12 +356,6 @@
   </select>
   <select id="marketSelect" style="display:none;"><option>Loading markets...</option></select>
   <select id="leagueSelect" style="display:none;"><option>Select a market first</option></select>
-</div>
-
-<!-- Signed-in bar (Culture Captain or Market Host, shown once signed in) -->
-<div class="signed-in-bar" id="signedInBar" style="display:none;">
-  <span id="signedInLabel"></span>
-  <button id="signOutBtn">Sign out</button>
 </div>
 
 <main>
@@ -2103,6 +2135,69 @@ function ldFreeAgentBar(list) {
   </button><div class="ld-roster">${rows}</div></div>`;
 }
 
+const LD_MARKET_PLACE = { "Miami": "Miami, FL", "NJ": "New Jersey", "Westchester": "Westchester County, NY", "DFW": "Dallas-Fort Worth, TX", "Tampa Bay": "Tampa Bay, FL", "Denver": "Denver, CO", "Austin": "Austin, TX" };
+
+function ldParseDate(s) {
+  if (!s) return null;
+  let m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  m = String(s).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return new Date(+m[3], +m[1] - 1, +m[2]);
+  return null;
+}
+
+function ldMapQuery(d) {
+  const L = d.league;
+  return [L.field, L.neighborhood, LD_MARKET_PLACE[d.market] || ""].filter(Boolean).join(", ");
+}
+
+// Hero banner (day/time, venue, status pill, chips, quick buttons) + dated timeline + map toggle.
+function ldOverview(d) {
+  const L = d.league, P = d.permit, upcoming = d.kind === "upcoming";
+  const DAY = 86400000, now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const start = ldParseDate(L.startDate);
+  let pill = upcoming ? "Upcoming" : "In season";
+  if (start) {
+    const days = Math.round((start - today) / DAY);
+    if (upcoming && days > 0) pill = days === 1 ? "Starts tomorrow" : `Starts in ${days} days`;
+    else if (!upcoming) {
+      const wk = Math.floor(-days / 7) + 1, total = parseInt(P.weeks, 10);
+      pill = total ? `Week ${Math.min(wk, total)} of ${total}` : `Week ${wk}`;
+    }
+  }
+  const na = (v) => (v && v !== "N/A" ? v : "");
+  const events = [
+    upcoming ? { label: "Registration closes", date: ldParseDate(L.registrationEnd) } : null,
+    { label: "Season starts", date: start },
+    { label: "Playoffs", date: ldParseDate(na(L.playoffStart)) },
+    { label: "Championship", date: ldParseDate(na(L.championship)) },
+  ].filter(e => e && e.date).sort((a, b) => a.date - b.date);
+  const nextIdx = events.findIndex(e => e.date >= today);
+  const fmt = (dt) => dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const timeline = events.length
+    ? `<div class="ld-tl">${events.map((e, i) => `<div class="ld-tl-node ${e.date < today ? "done" : ""} ${i === nextIdx ? "next" : ""}"><span class="ld-tl-dot"></span><div class="ld-tl-date">${fmt(e.date)}</div><div class="ld-tl-label">${e.label}</div></div>`).join("")}</div>` : "";
+  const chips = [L.format, L.division].filter(Boolean).map(c => `<span class="ld-chip">${escapeHtml(c)}</span>`).join("") +
+    (d.cultureCaptain ? `<span class="ld-chip soft">Culture Captain: ${escapeHtml(d.cultureCaptain)}</span>` : "");
+  const q = ldMapQuery(d);
+  const actions = [
+    q ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}" target="_blank" rel="noopener">Directions</a>` : "",
+    q ? `<button type="button" class="ld-map-btn" data-q="${escapeHtml(q)}">Show map</button>` : "",
+    L.regLink ? `<a href="${escapeHtml(L.regLink)}" target="_blank" rel="noopener">Registration page</a>` : "",
+    P.link ? `<a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Permit</a>` : "",
+  ].join("");
+  return `<div class="ld-hero">
+      <div class="ld-hero-top">
+        <div><div class="ld-hero-day">${escapeHtml(L.day || "League")}</div><div class="ld-hero-time">${escapeHtml(L.timeSlot || L.gameTime || "")}</div></div>
+        <span class="ld-pill">${escapeHtml(pill)}</span>
+      </div>
+      <div class="ld-hero-venue">${escapeHtml([L.field, L.neighborhood].filter(Boolean).join(" · "))}</div>
+      <div class="ld-chips">${chips}</div>
+      <div class="ld-actions">${actions}</div>
+    </div>
+    <div class="ld-map" id="ldMap"></div>
+    ${timeline}`;
+}
+
 function renderLeagueDetail(box, d) {
   const L = d.league, P = d.permit, upcoming = d.kind === "upcoming";
   const faTeams = d.teams.filter(t => t.isFA), fullTeams = d.teams.filter(t => !t.isFA);
@@ -2123,14 +2218,8 @@ function renderLeagueDetail(box, d) {
     ? `<div class="ld-grp">Free agent teams</div>${d.freeAgents.length ? ldFreeAgentBar(d.freeAgents) : ""}${faTeams.map(ldTeamBar).join("")}` : "";
   const fullGroup = fullTeams.length ? `<div class="ld-grp">Full teams</div>${fullTeams.map(ldTeamBar).join("")}` : "";
   box.innerHTML = `
-    <h2>${upcoming ? "Upcoming league overview" : "League details"}</h2>
-    <div class="ld-grid">
-      ${ldRow("Field", L.field)}${ldRow("Neighborhood", L.neighborhood)}${ldRow("Day", L.day)}${ldRow("Time", L.timeSlot || L.gameTime)}
-      ${ldRow("Format", [L.format, L.division].filter(Boolean).join(" · "))}${ldRow("Culture Captain", d.cultureCaptain)}
-      ${ldRow("Season start", L.startDate)}${ldRow("Playoffs start", L.playoffStart && L.playoffStart !== "N/A" ? L.playoffStart : "")}${ldRow("Championship", L.championship && L.championship !== "N/A" ? L.championship : "")}
-      ${upcoming ? ldRow("Registration ends", L.registrationEnd) : ""}
-    </div>
-    ${L.regLink ? `<div style="margin-top:6px"><a href="${escapeHtml(L.regLink)}" target="_blank" rel="noopener">Registration page</a></div>` : ""}
+    <h2>${upcoming ? "Upcoming league overview" : "League overview"}</h2>
+    ${ldOverview(d)}
     <div class="ld-h">${upcoming ? "Registration so far" : "Teams"}</div>
     ${upcoming ? capacity : ""}
     <div class="ld-legend"><span class="ld-key"><i style="background:#4a7fc1"></i>Men</span><span class="ld-key"><i style="background:#e0679a"></i>Women</span> Bar = players vs. roster size · dark tick = minimum roster · click a team to see its players</div>
@@ -2141,6 +2230,13 @@ function renderLeagueDetail(box, d) {
     ${codes}
     ${d.warnings && d.warnings.length ? `<p class="muted" style="margin-top:14px">${d.warnings.map(escapeHtml).join(" · ")}</p>` : ""}`;
   box.querySelectorAll(".ld-team-btn").forEach(b => b.addEventListener("click", () => b.parentElement.classList.toggle("open")));
+  const mapBtn = box.querySelector(".ld-map-btn"), mapBox = box.querySelector("#ldMap");
+  if (mapBtn && mapBox) mapBtn.addEventListener("click", () => {
+    const open = mapBox.style.display === "block";
+    if (open) { mapBox.style.display = "none"; mapBtn.textContent = "Show map"; return; }
+    if (!mapBox.firstChild) mapBox.innerHTML = `<iframe loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://www.google.com/maps?q=${encodeURIComponent(mapBtn.dataset.q)}&output=embed" title="Map"></iframe>`;
+    mapBox.style.display = "block"; mapBtn.textContent = "Hide map";
+  });
 }
 
 // Market Host, "Whole market" view: Teams Signed Up bars for every league still open for
@@ -2149,13 +2245,16 @@ function renderMarketRegistration() {
   const box = document.getElementById("marketRegSection");
   if (!box) return;
   const market = currentMarket();
-  const list = state.role === "MH" && !state.isAdmin ? state.upcomingLeagues.filter(u => u.market === market) : [];
+  const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+  const dayIdx = (n) => { const i = DAYS.findIndex(x => String(n).toLowerCase().includes("| " + x)); return i < 0 ? 99 : i; };
+  const list = (state.role === "MH" && !state.isAdmin ? state.upcomingLeagues.filter(u => u.market === market) : [])
+    .slice().sort((a, b) => dayIdx(a.name) - dayIdx(b.name) || a.name.localeCompare(b.name)); // Monday first
   if (list.length === 0) { box.style.display = "none"; return; }
   box.style.display = "block";
   box.innerHTML = `<h2>Teams signed up</h2><p class="muted" style="margin-top:-4px">Leagues open for registration — click one for details</p>` +
     list.map(u => {
       const pct = u.maxTeams ? Math.min(100, Math.round(u.teams / u.maxTeams * 100)) : 0;
-      return `<div class="mr-row" data-id="${escapeHtml(u.id)}"><div class="ld-team-top"><span class="nm">${escapeHtml(u.name)}</span><span>${u.teams}${u.maxTeams ? " of " + u.maxTeams : ""} ${u.teams === 1 ? "team" : "teams"}</span></div><div class="ld-bar"><div class="fill" style="width:${pct}%"></div></div></div>`;
+      return `<div class="mr-row" data-id="${escapeHtml(u.id)}"><div class="ld-team-top"><span class="nm">${escapeHtml(u.name)}</span><span>${u.maxTeams ? `${u.teams} of ${u.maxTeams} ${u.maxTeams === 1 ? "team" : "teams"}` : `${u.teams} ${u.teams === 1 ? "team" : "teams"} · max not set`}</span></div><div class="ld-bar"><div class="fill" style="width:${pct}%"></div></div></div>`;
     }).join("");
   box.querySelectorAll(".mr-row").forEach(r => r.addEventListener("click", () => {
     const sel = document.getElementById("leagueSelect");
