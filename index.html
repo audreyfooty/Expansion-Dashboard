@@ -1260,7 +1260,7 @@ function renderOutreach(container, leagues, entry) {
         <input type="checkbox" class="oc-check" ${it.reachedOut ? "checked" : ""} title="I reached out to this person" />
         <div class="oc-main">
           <div class="oc-name">${escapeHtml(it.first)} ${escapeHtml(it.last)} <span class="ld-tag ${it.role === "Captain" ? "cap" : "fa"}">${escapeHtml(it.role)}</span></div>
-          <div class="oc-sub">${it.team ? escapeHtml(it.team) + " · " : ""}Last played: ${escapeHtml(it.lastLeague)}</div>
+          <div class="oc-sub">${it.team ? escapeHtml(it.team) + " · " : ""}Last played: ${escapeHtml(it.lastLeague)}${it.alsoIn ? `<br>Already signed up for another league: ${escapeHtml(it.alsoIn)}` : ""}</div>
           <div class="oc-phone">${it.phone ? `<a href="tel:${escapeHtml(digits)}">${escapeHtml(formatOutreachPhone(it.phone))}</a>` : `<span class="muted">No phone on file</span>`}</div>
           ${status}
           <div class="oc-err" style="display:none"></div>
