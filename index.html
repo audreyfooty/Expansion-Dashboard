@@ -110,6 +110,9 @@
   .ld-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .ld-chip { background: #fff; color: #12294d; border-radius: 999px; padding: 3px 11px; font-size: 12.5px; font-weight: 700; }
   .ld-chip.soft { background: rgba(255,255,255,.16); color: #fff; font-weight: 600; }
+  .ml-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .ml-actions a { background: #fff; color: #12294d; border: 1.5px solid #12294d; font-size: 14px; font-weight: 700; padding: 9px 16px; border-radius: 10px; text-decoration: none; }
+  .ml-actions a:hover { background: #eaf1fd; }
   .ld-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   .ld-actions a, .ld-actions button { all: unset; cursor: pointer; background: #fff; color: #12294d; font-size: 13.5px; font-weight: 700; padding: 8px 14px; border-radius: 9px; }
   .ld-actions a:hover, .ld-actions button:hover { background: #eaf1fd; }
@@ -446,6 +449,9 @@
       <div id="todoOutreach"></div><!-- Market Host: one "Complete outreach tasks for <league>" row per league -->
     </section>
 
+    <!-- Market Host, whole-market view only: quick-link buttons (market Dropbox, equipment request). -->
+    <section class="card" id="marketLinksSection" style="display:none;"></section>
+
     <!-- Market Host, whole-market view only: Teams Signed Up bars for every league still open for registration. -->
     <section class="card" id="marketRegSection" style="display:none;"></section>
 
@@ -631,10 +637,12 @@ const CONFIG = {
   // /role-description endpoint (see resourcesSection) rather than linked out to —
   // no config needed here, the doc ID lives server-side in the Worker.
   INCIDENT_REPORT_FORM_URL: "https://airtable.com/appqAGviWpiHh7PFK/pagNqwxrFh1rpZ8Ag/form",
+  // Market Host whole-market page: equipment request form.
+  EQUIPMENT_REQUEST_FORM_URL: "https://airtable.com/appPVpKxugoJgUmn4/pag1KNXK1jhqfwiCu/form",
 };
 /* ======================================================================= */
 
-const MARKETS = ["Miami", "NJ", "Westchester", "DFW", "Tampa Bay", "Denver", "Austin"];
+const MARKETS = ["Miami", "NJ", "Westchester", "DFW", "Tampa Bay", "Denver", "Austin", "Los Angeles", "New England"];
 
 const state = {
   leagues: [],
@@ -718,7 +726,7 @@ async function apiPost(path, body) {
 
 async function loadLeagues() {
   const data = await apiGet("/leagues");
-  state.leagues = data.leagues || [];
+  state.leagues = (data.leagues || []).concat((state.leagues || []).filter(l => l.synthetic)); // keep leagues added from the seasonal base
 }
 
 async function loadDashboardTodos() {
@@ -873,6 +881,13 @@ async function ensureUpcomingLeagues() {
     state.upcomingLeagues = data.leagues || [];
     // null (Worker couldn't read the seasonal bases) = fall back to the old unfiltered list
     state.currentLeagueNames = Array.isArray(data.currentLeagues) ? data.currentLeagues : null;
+    // A league that has started but isn't in "League Revenue and Expenses" yet (for example the 2027 Winter
+    // leagues) would vanish from the dropdown once it starts. Add those from the seasonal base so they stay.
+    (state.currentLeagueNames || []).forEach(c => {
+      if (!state.leagues.some(l => l.market === c.market && leagueNamesMatch(l.name, c.name))) {
+        state.leagues.push({ id: "cur:" + c.name, name: c.name, market: c.market, startDate: c.startDate || null, synthetic: true });
+      }
+    });
   } catch (e) {
     state.upcomingLeagues = [];
     state.currentLeagueNames = null;
@@ -2213,11 +2228,11 @@ function applyLeagueFocus() {
   const box = document.getElementById("leagueDetailSection");
   const sel = document.getElementById("leagueSelect");
   const focused = state.role === "MH" && !state.isAdmin && sel && sel.value !== "";
-  ["outreachSection", "todoSection", "todoOutreach", "resourcesSection", "handbookSection", "milestoneSection", "roleContent", "routingCard", "marketRegSection"].forEach(id => {
+  ["outreachSection", "marketLinksSection", "todoSection", "todoOutreach", "resourcesSection", "handbookSection", "milestoneSection", "roleContent", "routingCard", "marketRegSection"].forEach(id => {
     const el = document.getElementById(id);
     if (el && focused) el.style.display = "none";
   });
-  if (!focused) { renderMarketRegistration(); renderOutreachCard(); }
+  if (!focused) { renderMarketRegistration(); renderOutreachCard(); renderMarketLinks(); }
   if (!focused) {
     box.style.display = "none";
     // These two aren't redrawn by any other render function, so bring them back
@@ -2304,7 +2319,7 @@ function ldFreeAgentBar(list) {
   </button><div class="ld-roster">${rows}</div></div>`;
 }
 
-const LD_MARKET_PLACE = { "Miami": "Miami, FL", "NJ": "New Jersey", "Westchester": "Westchester County, NY", "DFW": "Dallas-Fort Worth, TX", "Tampa Bay": "Tampa Bay, FL", "Denver": "Denver, CO", "Austin": "Austin, TX" };
+const LD_MARKET_PLACE = { "Miami": "Miami, FL", "NJ": "New Jersey", "Westchester": "Westchester County, NY", "DFW": "Dallas-Fort Worth, TX", "Tampa Bay": "Tampa Bay, FL", "Denver": "Denver, CO", "Austin": "Austin, TX", "Los Angeles": "Los Angeles, CA", "New England": "Boston, MA" };
 
 function ldParseDate(s) {
   if (!s) return null;
@@ -2386,7 +2401,10 @@ function renderLeagueDetail(box, d) {
     P.link ? `<div><span class="k">Permit</span><a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Open permit</a></div>` : ""].join("");
   const permitPanel = (permitRows || P.notes)
     ? `<div class="ld-grid">${permitRows}${P.link ? `<div><span class="k">Permit</span><a href="${escapeHtml(P.link)}" target="_blank" rel="noopener">Open permit</a></div>` : ""}</div>${P.notes ? `<div class="ld-note">${escapeHtml(P.notes)}</div>` : ""}` : "";
-  const reachHtml = `<div class="ld-h">Outreach Tasks</div><div id="ldOutreach" class="empty">Loading…</div>`;
+  // Outreach Tasks only while the league is open for registration (not current leagues, not once registration has closed).
+  const regEndD = ldParseDate(L.registrationEnd), todayD = new Date(); todayD.setHours(0, 0, 0, 0);
+  const outreachOpen = upcoming && !(regEndD && regEndD < todayD);
+  const reachHtml = outreachOpen ? `<div class="ld-h">Outreach Tasks</div><div id="ldOutreach" class="empty">Loading…</div>` : "";
   const faGroup = (d.freeAgents.length || faTeams.length)
     ? `<div class="ld-grp">Free agent teams</div>${d.freeAgents.length ? ldFreeAgentBar(d.freeAgents) : ""}${faTeams.map(ldTeamBar).join("")}` : "";
   const fullGroup = fullTeams.length ? `<div class="ld-grp">Full teams</div>${fullTeams.map(ldTeamBar).join("")}` : "";
@@ -2401,7 +2419,8 @@ function renderLeagueDetail(box, d) {
     ${codes}
     ${d.warnings && d.warnings.length ? `<p class="muted" style="margin-top:14px">${d.warnings.map(escapeHtml).join(" · ")}</p>` : ""}`;
   box.querySelectorAll(".ld-team-btn").forEach(b => b.addEventListener("click", () => b.parentElement.classList.toggle("open")));
-  loadOutreach([d.league.name], box.querySelector("#ldOutreach"));
+  const ldOut = box.querySelector("#ldOutreach");
+  if (ldOut) loadOutreach([d.league.name], ldOut);
   const permBtn = box.querySelector(".ld-permit-btn"), permBox = box.querySelector("#ldPermit");
   if (permBtn && permBox) permBtn.addEventListener("click", () => {
     const open = permBox.style.display === "block";
@@ -2419,6 +2438,32 @@ function renderLeagueDetail(box, d) {
 
 // Market Host, "Whole market" view: Teams Signed Up bars for every league still open for
 // registration (upcoming, not cancelled). Hidden once the market has none left.
+// Market Host whole-market page: quick-link buttons. The Dropbox button reuses the market's existing
+// Dropbox link from CONFIG.DROPBOX_LINKS (hidden for a market with no link).
+function renderMarketLinks() {
+  const box = document.getElementById("marketLinksSection");
+  if (!box) return;
+  if (state.role !== "MH") { box.style.display = "none"; return; }
+  const market = currentMarket();
+  const draw = (proPhotos) => {
+    if (currentMarket() !== market) return; // the host switched markets meanwhile
+    const links = [
+      proPhotos ? `<a href="${escapeHtml(proPhotos)}" target="_blank" rel="noopener">Professional photos</a>` : "",
+      CONFIG.EQUIPMENT_REQUEST_FORM_URL ? `<a href="${escapeHtml(CONFIG.EQUIPMENT_REQUEST_FORM_URL)}" target="_blank" rel="noopener">Equipment request</a>` : "",
+    ].filter(Boolean);
+    box.style.display = links.length ? "block" : "none";
+    box.innerHTML = `<div class="ml-actions">${links.join("")}</div>`;
+  };
+  // The professional-photos folder link comes from the Worker (signed-in only), not from this public page.
+  state.marketLinks = state.marketLinks || {};
+  if (state.marketLinks[market] !== undefined) return draw(state.marketLinks[market]);
+  draw("");
+  if (!state.sessionToken) return;
+  fetch(proxyUrl("/market-links?market=" + encodeURIComponent(market)), { headers: { Authorization: "Bearer " + state.sessionToken } })
+    .then(r => r.json()).then(j => { state.marketLinks[market] = (j && j.proPhotos) || ""; draw(state.marketLinks[market]); })
+    .catch(() => {});
+}
+
 function renderMarketRegistration() {
   const box = document.getElementById("marketRegSection");
   if (!box) return;
