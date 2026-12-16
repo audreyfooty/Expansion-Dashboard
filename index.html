@@ -2718,6 +2718,7 @@ async function init() {
   if (savedCaptain) {
     try {
       state.captain = JSON.parse(savedCaptain);
+      if (Array.isArray(state.captain.market)) state.captain.market = state.captain.market[0] || ""; // older saved sign-in from when Market was a multi-select
       state.isAdmin = !!state.captain.admin;
       state.captainLeagues = parseCaptainLeagues(state.captain.league);
       state.activeLeague = (savedActiveLeague && state.captainLeagues.includes(savedActiveLeague))
