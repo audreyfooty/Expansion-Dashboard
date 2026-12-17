@@ -2449,6 +2449,7 @@ function renderMarketLinks() {
     if (currentMarket() !== market) return; // the host switched markets meanwhile
     const links = [
       proPhotos ? `<a href="${escapeHtml(proPhotos)}" target="_blank" rel="noopener">Professional photos</a>` : "",
+      CONFIG.DROPBOX_LINKS[market] ? `<a href="${escapeHtml(CONFIG.DROPBOX_LINKS[market])}" target="_blank" rel="noopener">Add photos</a>` : "", // same upload link Culture Captains use
       CONFIG.EQUIPMENT_REQUEST_FORM_URL ? `<a href="${escapeHtml(CONFIG.EQUIPMENT_REQUEST_FORM_URL)}" target="_blank" rel="noopener">Equipment request</a>` : "",
     ].filter(Boolean);
     box.style.display = links.length ? "block" : "none";
