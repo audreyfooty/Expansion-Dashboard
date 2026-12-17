@@ -379,6 +379,7 @@
     <option value="CC">Culture Captain</option>
     <option value="MH">Market Host</option>
   </select>
+  <select id="myMarketSelect" style="display:none;" title="Switch market"></select>
   <select id="marketSelect" style="display:none;"><option>Loading markets...</option></select>
   <select id="leagueSelect" style="display:none;"><option>Select a market first</option></select>
 </div>
@@ -657,6 +658,7 @@ const state = {
   role: "CC",
   captain: null,      // { id, name, market, league } once signed in — league may be a comma-separated list
   captainLeagues: [], // parsed list of league names from captain.league (split on comma)
+  activeMarket: null, // for people listed in several markets: the one currently selected in the header picker
   activeLeague: null, // whichever of captainLeagues is currently selected, without re-signing in
   attendanceRecordId: null, // Airtable record id of the open (not-yet-clocked-out) shift
   roleDescOpen: false,
@@ -838,7 +840,11 @@ function currentMarket() {
   // Both roles now sign in and are locked to their own market on file — once
   // signed in, that's authoritative. The marketSelect dropdown is only ever
   // consulted as a pre-signin fallback (shouldn't normally be reachable).
-  if (state.captain) return state.captain.market;
+  if (state.captain) {
+    const ms = state.captain.markets;
+    // People listed in several markets switch between them with the market picker in the header.
+    return (state.activeMarket && Array.isArray(ms) && ms.includes(state.activeMarket)) ? state.activeMarket : state.captain.market;
+  }
   return document.getElementById("marketSelect").value;
 }
 
@@ -2487,7 +2493,20 @@ function renderMarketRegistration() {
   }));
 }
 
+// Header market picker, only for people listed in more than one market (not admins, who have their own views).
+function updateMyMarketSelect() {
+  const sel = document.getElementById("myMarketSelect");
+  if (!sel) return;
+  const ms = state.captain && !state.isAdmin ? state.captain.markets : null;
+  if (!Array.isArray(ms) || ms.length < 2) { sel.style.display = "none"; return; }
+  if (!state.activeMarket || !ms.includes(state.activeMarket)) state.activeMarket = state.captain.market;
+  sel.innerHTML = ms.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+  sel.value = state.activeMarket;
+  sel.style.display = "";
+}
+
 function refreshAll() {
+  updateMyMarketSelect();
   renderRoleContent();
   renderLeagueSwitcher();
   renderStatus();
@@ -2549,6 +2568,7 @@ async function attemptSignin() {
       return;
     }
     state.captain = data.captain;
+    state.activeMarket = data.captain.market;
     state.isAdmin = !!data.captain.admin;
     state.captainLeagues = parseCaptainLeagues(data.captain.league);
     state.activeLeague = state.captainLeagues[0] || null;
@@ -2593,6 +2613,7 @@ async function signOut() {
     }
   }
   state.captain = null;
+  state.activeMarket = null;
   state.captainLeagues = [];
   state.activeLeague = null;
   state.attendanceRecordId = null;
@@ -2680,6 +2701,12 @@ async function init() {
 
   document.getElementById("roleSelect").addEventListener("change", onRoleChange);
   document.getElementById("marketSelect").addEventListener("change", () => { populateLeagues(); refreshAll(); });
+  document.getElementById("myMarketSelect").addEventListener("change", (e) => {
+    state.activeMarket = e.target.value;
+    document.getElementById("leagueSelect").value = "";
+    populateLeagues();
+    refreshAll();
+  });
   document.getElementById("leagueSelect").addEventListener("change", refreshAll);
   document.getElementById("signinBtn").addEventListener("click", attemptSignin);
   document.getElementById("signOutBtn").addEventListener("click", signOut);
