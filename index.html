@@ -328,6 +328,37 @@
   .admin-table td { padding: 8px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
   .admin-table tr:last-child td { border-bottom: none; }
   .admin-flag { display: inline-block; background: #fff4e5; color: var(--orange); border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 600; margin: 1px 0; }
+  /* ---- admin Market Pulse ---- */
+  .mp-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .mp-asof { font-size: 12px; color: var(--muted); }
+  .mp-refresh { background: none; border: none; color: var(--blue); font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 0; }
+  .mp-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 12px 0 16px; }
+  .mp-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; cursor: pointer; background: #fff; text-align: left; font: inherit; color: inherit; }
+  .mp-card:hover { border-color: var(--blue); }
+  .mp-card.active { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(30,100,212,.15); }
+  .mp-card.hot { border-left: 4px solid var(--orange); }
+  .mp-card-name { font-weight: 700; font-size: 14.5px; display: flex; justify-content: space-between; gap: 6px; }
+  .mp-card-line { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+  .mp-card-line b { color: var(--text); }
+  .mp-need { color: var(--orange); font-weight: 700; }
+  .mp-ok { color: var(--green); font-weight: 700; }
+  .mp-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .mp-controls select { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); font-size: 13px; background: #fff; }
+  .mp-row { padding: 10px 0; border-bottom: 1px solid #f0f2f6; }
+  .mp-row:last-child { border-bottom: none; }
+  .mp-row-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .mp-league { font-weight: 600; font-size: 14px; }
+  .mp-mkt { display: inline-block; font-size: 11.5px; font-weight: 700; color: var(--navy); background: #eef2fa; border-radius: 6px; padding: 1px 6px; margin-right: 6px; }
+  .mp-status { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .mp-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin-top: 6px; }
+  @media (max-width: 520px) { .mp-metrics { grid-template-columns: 1fr; } }
+  .mp-metric-label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; }
+  .mp-bar { position: relative; height: 8px; background: #eef0f4; border-radius: 4px; margin-top: 3px; overflow: visible; }
+  .mp-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+  .mp-bar-tick { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--navy); }
+  .mp-flags { margin-top: 5px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .mp-flag { font-size: 11.5px; font-weight: 600; border-radius: 999px; padding: 1px 8px; background: #fff4e5; color: var(--orange); }
+  .mp-flag.grey { background: #f0f2f6; color: var(--muted); }
   .admin-manage-btn {
     padding: 6px 12px; border-radius: 8px; border: 1px solid var(--blue); background: none; color: var(--blue);
     font-size: 12.5px; font-weight: 600; cursor: pointer;
@@ -531,6 +562,15 @@
       <div class="muted" style="margin-top:4px;">You're seeing every market and league, not just one. Click "Manage" on any row to check off to-dos or act on attendance for that market.</div>
     </div>
 
+    <section class="card" id="adminPulseSection">
+      <div class="mp-head">
+        <h2 style="margin-bottom:0;">Market Pulse</h2>
+        <span><span class="mp-asof" id="adminPulseAsOf"></span> <button class="mp-refresh" id="adminPulseRefresh">Refresh</button></span>
+      </div>
+      <div class="muted" style="margin-top:4px;">Upcoming-season registration across every market: teams signed up and female free agents still needed. Markets with the biggest gaps come first. Click a market to filter the list.</div>
+      <div id="adminPulse" class="empty" style="margin-top:10px;">Loading…</div>
+    </section>
+
     <section class="card" id="adminOverviewSection">
       <h2>Overview</h2>
       <div id="adminOverviewTable" class="empty">Loading…</div>
@@ -680,6 +720,10 @@ const state = {
   adminAttendanceRecordId: null, // open shift record id for adminCaptain, if any
   adminUnableSubmitted: false,
   adminOutreach: [], // "Registration Outreach" rows, for the admin report table
+  adminPulse: null,         // /admin/market-pulse response (null = not loaded yet)
+  adminPulseMarket: "",     // "" = all markets
+  adminPulseSort: "need",   // need | women | teams | start
+  adminPulseHideFull: false,
 
   // ---- registration outreach modal (captain-facing) ----
   outreachModalTask: null, // the person currently open in the Log response pop-up: { pid, name, leagues, container, response, reason }
@@ -1801,6 +1845,147 @@ async function loadAdminData() {
 function renderAdminAll() {
   renderAdminOverview();
   renderAdminOutreach();
+  if (state.adminPulse === null) loadMarketPulse(); else renderMarketPulse();
+}
+
+/* ---- Market Pulse (admin): teams + female free agents, all markets ---- */
+// Every number comes straight from the upcoming season's Airtable Leagues table (its own
+// "# of Teams", "Max # of Teams", "# of FA Female Players", "Ideal FA Females for League"
+// and "FA Female Need for League"). The only thing computed here is "teams short of the
+// 5-team minimum" (done in the Worker) and the totals per market.
+async function loadMarketPulse() {
+  const box = document.getElementById("adminPulse");
+  const reqId = (state.adminPulseReq = (state.adminPulseReq || 0) + 1); // ignore late replies (sign-out / double Refresh)
+  state.adminPulse = { loading: true, leagues: [] };
+  box.className = "empty"; box.textContent = "Loading…";
+  try {
+    if (!state.sessionToken) throw new Error("Please sign out and sign back in to see Market Pulse.");
+    const res = await fetch(proxyUrl("/admin/market-pulse"), { headers: { Authorization: "Bearer " + state.sessionToken } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ("HTTP " + res.status));
+    if (reqId !== state.adminPulseReq) return;
+    state.adminPulse = data;
+  } catch (e) {
+    if (reqId !== state.adminPulseReq) return;
+    state.adminPulse = { error: e.message, leagues: [] };
+  }
+  renderMarketPulse();
+}
+
+function pulseMarketSummaries(leagues) {
+  const by = new Map();
+  for (const l of leagues) {
+    if (!by.has(l.market)) by.set(l.market, { market: l.market, leagues: 0, atMin: 0, teams: 0, maxTeams: 0, maxKnown: true, teamsShort: 0, faFemale: 0, faFemaleIdeal: 0, faFemaleNeed: 0, consolidation: 0 });
+    const m = by.get(l.market);
+    m.leagues++;
+    m.teams += l.teams;
+    if (typeof l.maxTeams === "number") m.maxTeams += l.maxTeams; else m.maxKnown = false;
+    if (l.teams >= l.minTeams) m.atMin++;
+    m.teamsShort += l.teamsShort;
+    m.faFemale += l.faFemale;
+    m.faFemaleIdeal += l.faFemaleIdeal || 0;
+    m.faFemaleNeed += l.faFemaleNeed || 0;
+    if (/consolidat/i.test(l.launchStatus)) m.consolidation++;
+  }
+  return [...by.values()].sort((a, b) => b.teamsShort - a.teamsShort || b.faFemaleNeed - a.faFemaleNeed || a.market.localeCompare(b.market));
+}
+
+function pulseShortName(name) { return String(name || "").replace(/^(\[[^\]]*\]\s*)?\d{4}\s+(Winter|Spring|Summer|Fall)\s*\|\s*/i, "$1"); }
+function pulseDate(v) {
+  if (!v) return "";
+  let m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return `${+m[2]}/${+m[3]}`;
+  m = String(v).match(/^(\d{1,2})\/(\d{1,2})\/\d{4}/); if (m) return `${+m[1]}/${+m[2]}`;
+  return String(v);
+}
+function pulseBar(value, max, tickAt, color) {
+  const scale = Math.max(max || 0, value, tickAt || 0, 1);
+  const pct = Math.min(100, (value / scale) * 100);
+  const tick = tickAt ? `<div class="mp-bar-tick" style="left:calc(${Math.min(100, (tickAt / scale) * 100)}% - 1px);" title="Minimum"></div>` : "";
+  return `<div class="mp-bar"><div class="mp-bar-fill" style="width:${pct}%; background:${color};"></div>${tick}</div>`;
+}
+
+function renderMarketPulse() {
+  const box = document.getElementById("adminPulse");
+  const asOf = document.getElementById("adminPulseAsOf");
+  const P = state.adminPulse;
+  if (!P || P.loading) return;
+  if (P.error) { box.className = "empty"; box.textContent = "Couldn't load Market Pulse: " + P.error; asOf.textContent = ""; return; }
+  asOf.textContent = P.asOf ? "as of " + new Date(P.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+  const all = P.leagues || [];
+  if (!all.length) { box.className = "empty"; box.textContent = "No upcoming-season leagues found."; return; }
+  box.className = "";
+
+  const summaries = pulseMarketSummaries(all);
+  const cards = summaries.map(m => {
+    const hot = m.teamsShort > 0 || m.faFemaleNeed > 0;
+    return `<button class="mp-card${hot ? " hot" : ""}${state.adminPulseMarket === m.market ? " active" : ""}" data-market="${escapeHtml(m.market)}">
+      <div class="mp-card-name"><span>${escapeHtml(m.market)}</span><span class="muted" style="font-weight:400;">${m.leagues} league${m.leagues === 1 ? "" : "s"}</span></div>
+      <div class="mp-card-line">Teams <b>${m.teams}${m.maxKnown ? " / " + m.maxTeams : ""}</b> · <b>${m.atMin}</b> of ${m.leagues} at ${P.minTeams}+</div>
+      <div class="mp-card-line">${m.teamsShort ? `<span class="mp-need">${m.teamsShort} team${m.teamsShort === 1 ? "" : "s"} short of minimums</span>` : `<span class="mp-ok">Every league at minimum</span>`}</div>
+      <div class="mp-card-line">Female FAs <b>${m.faFemale} / ${m.faFemaleIdeal}</b> · ${m.faFemaleNeed ? `<span class="mp-need">need ${m.faFemaleNeed}</span>` : `<span class="mp-ok">none needed</span>`}</div>
+      ${m.consolidation ? `<div class="mp-card-line"><span class="mp-flag">${m.consolidation} up for consolidation</span></div>` : ""}
+    </button>`;
+  }).join("");
+
+  let rows = all.filter(l => !state.adminPulseMarket || l.market === state.adminPulseMarket);
+  if (state.adminPulseHideFull) rows = rows.filter(l => !(typeof l.maxTeams === "number" && l.teams >= l.maxTeams) || (l.faFemaleNeed || 0) > 0);
+  const sorters = {
+    need: (a, b) => b.teamsShort - a.teamsShort || (b.faFemaleNeed || 0) - (a.faFemaleNeed || 0),
+    women: (a, b) => (b.faFemaleNeed || 0) - (a.faFemaleNeed || 0) || b.teamsShort - a.teamsShort,
+    teams: (a, b) => b.teamsShort - a.teamsShort || a.teams - b.teams,
+    start: (a, b) => String(a.startDate || "9999").localeCompare(String(b.startDate || "9999")),
+  };
+  rows.sort((a, b) => (sorters[state.adminPulseSort] || sorters.need)(a, b) || a.market.localeCompare(b.market) || a.name.localeCompare(b.name));
+
+  const marketOpts = ['<option value="">All markets</option>'].concat(summaries.map(m => `<option value="${escapeHtml(m.market)}"${state.adminPulseMarket === m.market ? " selected" : ""}>${escapeHtml(m.market)}</option>`)).join("");
+  const sortOpt = (v, t) => `<option value="${v}"${state.adminPulseSort === v ? " selected" : ""}>${t}</option>`;
+
+  const leagueRows = rows.map(l => {
+    const teamColor = l.teamsShort > 0 ? "var(--orange)" : "var(--blue)";
+    const need = l.faFemaleNeed || 0;
+    const ideal = l.faFemaleIdeal || 0;
+    const flags = [];
+    if (/consolidat/i.test(l.launchStatus)) flags.push(`<span class="mp-flag">${escapeHtml(l.launchStatus.replace(/^[^A-Za-z]+/, ""))}</span>`);
+    if (l.started) flags.push(`<span class="mp-flag grey">Started ${escapeHtml(pulseDate(l.startDate))}</span>`);
+    if (!l.regOpen) flags.push(`<span class="mp-flag grey">Registration closed</span>`);
+    return `<div class="mp-row">
+      <div class="mp-row-top">
+        <div class="mp-league"><span class="mp-mkt">${escapeHtml(l.market)}</span>${l.regLink ? `<a href="${escapeHtml(l.regLink)}" target="_blank" rel="noopener" style="color:inherit;">${escapeHtml(pulseShortName(l.name))}</a>` : escapeHtml(pulseShortName(l.name))}</div>
+        <div class="mp-status">${escapeHtml(l.leagueStatus || "")}${l.startDate && !l.started ? " · starts " + escapeHtml(pulseDate(l.startDate)) : ""}${l.regEnd ? " · reg closes " + escapeHtml(pulseDate(l.regEnd)) : ""}</div>
+      </div>
+      <div class="mp-metrics">
+        <div>
+          <div class="mp-metric-label"><span>Teams <b style="color:var(--text);">${l.teams}${typeof l.maxTeams === "number" ? " / " + l.maxTeams : ""}</b></span>${l.teamsShort ? `<span class="mp-need">${l.teamsShort} short of ${l.minTeams}</span>` : `<span class="mp-ok">min met</span>`}</div>
+          ${pulseBar(l.teams, l.maxTeams, l.minTeams, teamColor)}
+        </div>
+        <div>
+          <div class="mp-metric-label"><span>Female FAs <b style="color:var(--text);">${l.faFemale} / ${ideal}</b> <span title="Free-agent teams">· ${l.faTeams} FA team${l.faTeams === 1 ? "" : "s"}</span></span>${need ? `<span class="mp-need">need ${need}</span>` : `<span class="mp-ok">${ideal ? "covered" : "no FA teams"}</span>`}</div>
+          ${ideal ? pulseBar(l.faFemale, ideal, 0, need ? "#d6457a" : "var(--green)") : `<div class="mp-bar"></div>`}
+        </div>
+      </div>
+      ${flags.length ? `<div class="mp-flags">${flags.join("")}</div>` : ""}
+    </div>`;
+  }).join("");
+
+  const unmatched = (P.unmatchedMarkets || []).length ? `<div class="muted" style="margin-top:10px; font-size:12px;">Not shown (market not in the dashboard): ${escapeHtml(P.unmatchedMarkets.join(", "))}</div>` : "";
+
+  box.innerHTML = `<div class="mp-cards">${cards}</div>
+    <div class="mp-controls">
+      <select id="adminPulseMarket">${marketOpts}</select>
+      <select id="adminPulseSort">${sortOpt("need", "Greatest need first")}${sortOpt("women", "Most female FAs needed")}${sortOpt("teams", "Most teams short")}${sortOpt("start", "Start date")}</select>
+      <label style="display:flex; align-items:center; gap:5px;"><input type="checkbox" id="adminPulseHideFull"${state.adminPulseHideFull ? " checked" : ""}/> Hide full leagues</label>
+      <span class="muted" style="margin-left:auto;">${rows.length} league${rows.length === 1 ? "" : "s"}</span>
+    </div>
+    ${leagueRows || `<div class="empty">No leagues match.</div>`}
+    <div class="muted" style="margin-top:10px; font-size:12px;">Dark tick = ${P.minTeams}-team minimum. Female FA target and need are Airtable's "Ideal FA Females for League" and "FA Female Need for League". Cancelled, combined and consolidated leagues are hidden.</div>
+    ${unmatched}`;
+
+  box.querySelectorAll(".mp-card").forEach(c => c.addEventListener("click", () => {
+    state.adminPulseMarket = state.adminPulseMarket === c.dataset.market ? "" : c.dataset.market; renderMarketPulse();
+  }));
+  document.getElementById("adminPulseMarket").addEventListener("change", e => { state.adminPulseMarket = e.target.value; renderMarketPulse(); });
+  document.getElementById("adminPulseSort").addEventListener("change", e => { state.adminPulseSort = e.target.value; renderMarketPulse(); });
+  document.getElementById("adminPulseHideFull").addEventListener("change", e => { state.adminPulseHideFull = e.target.checked; renderMarketPulse(); });
 }
 
 function renderAdminOutreach() {
@@ -1881,6 +2066,7 @@ function openAdminDrilldown(market, league) {
   state.adminUnableSubmitted = false;
   document.getElementById("adminOverviewSection").style.display = "none";
   document.getElementById("adminOutreachSection").style.display = "none";
+  document.getElementById("adminPulseSection").style.display = "none";
   document.getElementById("adminDrilldownSection").style.display = "block";
   document.getElementById("adminDrilldownTitle").textContent = `${market} — ${league}`;
   renderAdminTodos();
@@ -1891,6 +2077,7 @@ function closeAdminDrilldown() {
   document.getElementById("adminDrilldownSection").style.display = "none";
   document.getElementById("adminOverviewSection").style.display = "block";
   document.getElementById("adminOutreachSection").style.display = "block";
+  document.getElementById("adminPulseSection").style.display = "block";
   renderAdminOverview();
 }
 
@@ -2623,6 +2810,8 @@ async function signOut() {
   state.unableSubmitted = false;
   state.nextGameDateStr = null;
   state.isAdmin = false;
+  state.adminPulseReq = (state.adminPulseReq || 0) + 1; // drop any in-flight Market Pulse reply
+  state.adminPulse = null; // reload Market Pulse with the next admin's token
   state.adminRoster = [];
   state.adminAttendance = [];
   state.adminMarket = null;
@@ -2719,6 +2908,7 @@ async function init() {
   document.getElementById("unableCheckbox").addEventListener("change", onUnableCheckboxChange);
   document.getElementById("unableSubmitBtn").addEventListener("click", onUnableSubmit);
   document.getElementById("adminDrilldownClose").addEventListener("click", closeAdminDrilldown);
+  document.getElementById("adminPulseRefresh").addEventListener("click", loadMarketPulse);
   document.getElementById("adminCaptainSelect").addEventListener("change", onAdminCaptainSelectChange);
   document.getElementById("adminClockBtn").addEventListener("click", onAdminClockClick);
   document.getElementById("adminUnableCheckbox").addEventListener("change", onAdminUnableCheckboxChange);
